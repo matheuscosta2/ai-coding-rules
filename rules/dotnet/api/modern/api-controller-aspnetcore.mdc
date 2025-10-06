@@ -1,0 +1,15 @@
+---
+description: Padrões de Controllers em ASP.NET Core (Modern)
+globs: **/*.{cs}
+rules_dependencies: dotnet-api-style-guide
+---
+
+# Controllers ASP.NET Core
+
+- `[ApiController]`, rotas REST, `ActionResult<T>`
+- Versionamento com `Asp.Versioning`
+- ProblemDetails consistente
+- Filtros ou Middlewares para exceções, logging, security headers
+- Autorização por policies/roles; JWT Bearer
+
+Ver também `common/dotnet-api-security.mdc` e `common/dotnet-api-testing.mdc`.

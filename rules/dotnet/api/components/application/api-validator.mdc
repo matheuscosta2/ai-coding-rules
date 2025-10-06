@@ -1,0 +1,206 @@
+---
+description: Guidelines for implementing comprehensive validation using FluentValidation
+globs: **/*.cs
+---
+
+# Validator Component Guidelines
+
+Validators ensure data integrity and business rule compliance using FluentValidation.
+
+## Command Validators
+
+```csharp
+public class CriarVeiculoCommandValidator : AbstractValidator<CriarVeiculoCommand>
+{
+    private readonly IVeiculoRepository _repository;
+
+    public CriarVeiculoCommandValidator(IVeiculoRepository repository)
+    {
+        _repository = repository;
+
+        RuleFor(x => x.Placa)
+            .NotEmpty().WithMessage("Placa é obrigatória")
+            .Matches(@"^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$").WithMessage("Formato de placa inválido")
+            .MustAsync(PlacaDeveSerUnica).WithMessage("Placa já existe");
+
+        RuleFor(x => x.Modelo)
+            .NotEmpty().WithMessage("Modelo é obrigatório")
+            .Length(2, 100).WithMessage("Modelo deve ter entre 2 e 100 caracteres");
+
+        RuleFor(x => x.Ano)
+            .InclusiveBetween(1900, DateTime.Now.Year + 1);
+
+        RuleFor(x => x.Valor)
+            .GreaterThan(0).WithMessage("Valor deve ser maior que zero");
+    }
+
+    private async Task<bool> PlacaDeveSerUnica(string placa, CancellationToken cancellationToken)
+    {
+        return !await _repository.ExistePlacaAsync(placa, cancellationToken);
+    }
+}
+```
+
+## Complex Business Validation
+
+```csharp
+public class TransferirVeiculoCommandValidator : AbstractValidator<TransferirVeiculoCommand>
+{
+    private readonly IVeiculoRepository _veiculoRepository;
+    private readonly IProprietarioRepository _proprietarioRepository;
+
+    public TransferirVeiculoCommandValidator(
+        IVeiculoRepository veiculoRepository,
+        IProprietarioRepository proprietarioRepository)
+    {
+        _veiculoRepository = veiculoRepository;
+        _proprietarioRepository = proprietarioRepository;
+
+        RuleFor(x => x.VeiculoId)
+            .NotEmpty().WithMessage("ID do veículo é obrigatório")
+            .MustAsync(VeiculoDeveExistir).WithMessage("Veículo não encontrado");
+
+        RuleFor(x => x.NovoProprietarioId)
+            .NotEmpty().WithMessage("ID do novo proprietário é obrigatório")
+            .MustAsync(ProprietarioDeveExistir).WithMessage("Proprietário não encontrado");
+
+        RuleFor(x => x.PrecoTransferencia)
+            .GreaterThanOrEqualTo(0).WithMessage("Preço não pode ser negativo");
+
+        RuleFor(x => x)
+            .MustAsync(NovoProprietarioDeveDiferirDoAtual)
+            .WithMessage("Novo proprietário deve ser diferente do atual");
+    }
+
+    private async Task<bool> VeiculoDeveExistir(Guid veiculoId, CancellationToken cancellationToken)
+    {
+        return await _veiculoRepository.ExisteAsync(veiculoId, cancellationToken);
+    }
+
+    private async Task<bool> ProprietarioDeveExistir(Guid proprietarioId, CancellationToken cancellationToken)
+    {
+        return await _proprietarioRepository.ExisteAsync(proprietarioId, cancellationToken);
+    }
+
+    private async Task<bool> NovoProprietarioDeveDiferirDoAtual(
+        TransferirVeiculoCommand command, 
+        CancellationToken cancellationToken)
+    {
+        var veiculo = await _veiculoRepository.ObterPorIdAsync(command.VeiculoId, cancellationToken);
+        return veiculo?.ProprietarioId != command.NovoProprietarioId;
+    }
+}
+```
+
+## Custom Validators
+
+```csharp
+public static class CustomValidators
+{
+    public static IRuleBuilderOptions<T, string> PlacaBrasileira<T>(this IRuleBuilder<T, string> ruleBuilder)
+    {
+        return ruleBuilder
+            .NotEmpty().WithMessage("Placa é obrigatória")
+            .Matches(@"^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$")
+            .WithMessage("Formato de placa inválido (use formato brasileiro: ABC1234 ou ABC1D23)");
+    }
+
+    public static IRuleBuilderOptions<T, string> Cpf<T>(this IRuleBuilder<T, string> ruleBuilder)
+    {
+        return ruleBuilder
+            .Must(CpfValido).WithMessage("CPF inválido");
+    }
+
+    public static IRuleBuilderOptions<T, string> Cnpj<T>(this IRuleBuilder<T, string> ruleBuilder)
+    {
+        return ruleBuilder
+            .Must(CnpjValido).WithMessage("CNPJ inválido");
+    }
+
+    private static bool CpfValido(string? cpf)
+    {
+        if (string.IsNullOrWhiteSpace(cpf)) return false;
+        
+        cpf = cpf.Replace(".", "").Replace("-", "");
+        if (cpf.Length != 11) return false;
+        
+        // Implement CPF validation algorithm
+        return ValidarCpf(cpf);
+    }
+
+    private static bool CnpjValido(string? cnpj)
+    {
+        if (string.IsNullOrWhiteSpace(cnpj)) return false;
+        
+        cnpj = cnpj.Replace(".", "").Replace("/", "").Replace("-", "");
+        if (cnpj.Length != 14) return false;
+        
+        // Implement CNPJ validation algorithm
+        return ValidarCnpj(cnpj);
+    }
+}
+```
+
+## Conditional Validation
+
+```csharp
+public class CriarContratoCommandValidator : AbstractValidator<CriarContratoCommand>
+{
+    public CriarContratoCommandValidator()
+    {
+        RuleFor(x => x.ClienteId)
+            .NotEmpty().WithMessage("Cliente é obrigatório");
+
+        RuleFor(x => x.TipoCliente)
+            .IsInEnum().WithMessage("Tipo de cliente inválido");
+
+        // Conditional validation based on client type
+        When(x => x.TipoCliente == TipoCliente.PessoaFisica, () => {
+            RuleFor(x => x.CpfCnpj)
+                .Cpf()
+                .WithMessage("CPF inválido para pessoa física");
+        });
+
+        When(x => x.TipoCliente == TipoCliente.PessoaJuridica, () => {
+            RuleFor(x => x.CpfCnpj)
+                .Cnpj()
+                .WithMessage("CNPJ inválido para pessoa jurídica");
+        });
+
+        RuleFor(x => x.DataInicio)
+            .GreaterThanOrEqualTo(DateTime.Today)
+            .WithMessage("Data de início não pode ser no passado");
+
+        RuleFor(x => x.DataFim)
+            .GreaterThan(x => x.DataInicio)
+            .WithMessage("Data de fim deve ser posterior à data de início");
+
+        RuleForEach(x => x.Itens)
+            .SetValidator(new ContratoItemValidator());
+    }
+}
+
+public class ContratoItemValidator : AbstractValidator<ContratoItem>
+{
+    public ContratoItemValidator()
+    {
+        RuleFor(x => x.VeiculoId)
+            .NotEmpty().WithMessage("Veículo é obrigatório");
+
+        RuleFor(x => x.ValorMensal)
+            .GreaterThan(0).WithMessage("Valor mensal deve ser maior que zero");
+
+        RuleFor(x => x.Quantidade)
+            .GreaterThan(0).WithMessage("Quantidade deve ser maior que zero");
+    }
+}
+```
+
+## Best Practices
+
+1. **Async Validation**: Use MustAsync for database validations
+2. **Custom Extensions**: Create reusable validation extensions
+3. **Conditional Logic**: Use When() for conditional validation
+4. **Collection Validation**: Use RuleForEach for validating collections
+5. **Dependency Injection**: Inject repositories for business rule validation
+6. **Error Messages**: Provide clear, user-friendly error messages

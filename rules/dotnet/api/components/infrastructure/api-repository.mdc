@@ -1,0 +1,576 @@
+---
+description: Guidelines for implementing Repository pattern with Entity Framework Core following Clean Architecture principles
+globs: **/*.cs
+---
+
+# Repository Component Guidelines
+
+The `Repository` component implements data access layer with Entity Framework Core, providing abstraction between domain and infrastructure concerns.
+
+## Repository Interface (Domain Layer)
+
+```csharp
+public interface IVeiculoRepository
+{
+    // Basic CRUD operations
+    Task<Veiculo?> ObterPorIdAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<Veiculo> AdicionarAsync(Veiculo veiculo, CancellationToken cancellationToken = default);
+    Task<Veiculo> AtualizarAsync(Veiculo veiculo, CancellationToken cancellationToken = default);
+    Task RemoverAsync(Guid id, CancellationToken cancellationToken = default);
+
+    // Query operations
+    Task<IEnumerable<Veiculo>> ObterTodosAsync(CancellationToken cancellationToken = default);
+    Task<PaginatedResult<Veiculo>> ObterComPaginacaoAsync(
+        ISpecification<Veiculo> specification,
+        int pageNumber,
+        int pageSize,
+        CancellationToken cancellationToken = default);
+
+    // Business-specific queries
+    Task<Veiculo?> ObterPorPlacaAsync(string placa, CancellationToken cancellationToken = default);
+    Task<IEnumerable<Veiculo>> ObterPorProprietarioAsync(Guid proprietarioId, CancellationToken cancellationToken = default);
+    Task<IEnumerable<Veiculo>> ObterPorAnoAsync(int ano, CancellationToken cancellationToken = default);
+    
+    // Existence checks
+    Task<bool> ExisteAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<bool> ExistePlacaAsync(string placa, CancellationToken cancellationToken = default);
+    
+    // Bulk operations
+    Task<IEnumerable<Veiculo>> ObterPorIdsAsync(IEnumerable<Guid> ids, CancellationToken cancellationToken = default);
+    Task AdicionarRangeAsync(IEnumerable<Veiculo> veiculos, CancellationToken cancellationToken = default);
+    Task RemoverRangeAsync(IEnumerable<Veiculo> veiculos, CancellationToken cancellationToken = default);
+
+    // Aggregation queries
+    Task<int> ContarAsync(ISpecification<Veiculo> specification, CancellationToken cancellationToken = default);
+    Task<decimal> ObterValorTotalAsync(ISpecification<Veiculo> specification, CancellationToken cancellationToken = default);
+}
+```
+
+## Base Repository Implementation
+
+```csharp
+public abstract class BaseRepository<T> where T : AggregateRoot
+{
+    protected readonly ApplicationDbContext Context;
+    protected readonly ILogger Logger;
+    protected readonly DbSet<T> DbSet;
+
+    protected BaseRepository(ApplicationDbContext context, ILogger logger)
+    {
+        Context = context ?? throw new ArgumentNullException(nameof(context));
+        Logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        DbSet = context.Set<T>();
+    }
+
+    public virtual async Task<T?> ObterPorIdAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        Logger.LogDebug("Obtendo {EntityType} com ID {Id}", typeof(T).Name, id);
+        
+        return await DbSet
+            .FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
+    }
+
+    public virtual async Task<T> AdicionarAsync(T entity, CancellationToken cancellationToken = default)
+    {
+        if (entity == null) throw new ArgumentNullException(nameof(entity));
+        
+        Logger.LogDebug("Adicionando {EntityType} com ID {Id}", typeof(T).Name, entity.Id);
+        
+        var entry = await DbSet.AddAsync(entity, cancellationToken);
+        await Context.SaveChangesAsync(cancellationToken);
+        
+        return entry.Entity;
+    }
+
+    public virtual async Task<T> AtualizarAsync(T entity, CancellationToken cancellationToken = default)
+    {
+        if (entity == null) throw new ArgumentNullException(nameof(entity));
+        
+        Logger.LogDebug("Atualizando {EntityType} com ID {Id}", typeof(T).Name, entity.Id);
+        
+        DbSet.Update(entity);
+        await Context.SaveChangesAsync(cancellationToken);
+        
+        return entity;
+    }
+
+    public virtual async Task RemoverAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        Logger.LogDebug("Removendo {EntityType} com ID {Id}", typeof(T).Name, id);
+        
+        var entity = await ObterPorIdAsync(id, cancellationToken);
+        if (entity != null)
+        {
+            DbSet.Remove(entity);
+            await Context.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    public virtual async Task<IEnumerable<T>> ObterTodosAsync(CancellationToken cancellationToken = default)
+    {
+        Logger.LogDebug("Obtendo todos os {EntityType}", typeof(T).Name);
+        
+        return await DbSet.ToListAsync(cancellationToken);
+    }
+
+    public virtual async Task<bool> ExisteAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        return await DbSet.AnyAsync(e => e.Id == id, cancellationToken);
+    }
+
+    public virtual async Task<int> ContarAsync(CancellationToken cancellationToken = default)
+    {
+        return await DbSet.CountAsync(cancellationToken);
+    }
+
+    protected virtual IQueryable<T> ApplySpecification(ISpecification<T> specification)
+    {
+        return SpecificationEvaluator.Evaluate(DbSet.AsQueryable(), specification);
+    }
+}
+```
+
+## Specific Repository Implementation
+
+```csharp
+public class VeiculoRepository : BaseRepository<Veiculo>, IVeiculoRepository
+{
+    public VeiculoRepository(ApplicationDbContext context, ILogger<VeiculoRepository> logger)
+        : base(context, logger) { }
+
+    public async Task<Veiculo?> ObterPorPlacaAsync(string placa, CancellationToken cancellationToken = default)
+    {
+        Logger.LogDebug("Obtendo veículo por placa {Placa}", placa);
+        
+        return await DbSet
+            .Include(v => v.Manutencoes)
+            .FirstOrDefaultAsync(v => v.Placa.Valor == placa, cancellationToken);
+    }
+
+    public async Task<IEnumerable<Veiculo>> ObterPorProprietarioAsync(
+        Guid proprietarioId, 
+        CancellationToken cancellationToken = default)
+    {
+        Logger.LogDebug("Obtendo veículos do proprietário {ProprietarioId}", proprietarioId);
+        
+        return await DbSet
+            .Where(v => v.ProprietarioId == proprietarioId && v.Ativo)
+            .OrderBy(v => v.Placa.Valor)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IEnumerable<Veiculo>> ObterPorAnoAsync(int ano, CancellationToken cancellationToken = default)
+    {
+        Logger.LogDebug("Obtendo veículos do ano {Ano}", ano);
+        
+        return await DbSet
+            .Where(v => v.Ano == ano && v.Ativo)
+            .OrderBy(v => v.Modelo)
+            .ThenBy(v => v.Placa.Valor)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<bool> ExistePlacaAsync(string placa, CancellationToken cancellationToken = default)
+    {
+        return await DbSet
+            .AnyAsync(v => v.Placa.Valor == placa, cancellationToken);
+    }
+
+    public async Task<PaginatedResult<Veiculo>> ObterComPaginacaoAsync(
+        ISpecification<Veiculo> specification,
+        int pageNumber,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        Logger.LogDebug("Obtendo veículos paginados - Página {PageNumber}, Tamanho {PageSize}", 
+            pageNumber, pageSize);
+
+        var query = ApplySpecification(specification);
+        
+        var totalCount = await query.CountAsync(cancellationToken);
+        
+        var items = await query
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+
+        return new PaginatedResult<Veiculo>(items, totalCount, pageNumber, pageSize);
+    }
+
+    public async Task<IEnumerable<Veiculo>> ObterPorIdsAsync(
+        IEnumerable<Guid> ids, 
+        CancellationToken cancellationToken = default)
+    {
+        var idsList = ids.ToList();
+        Logger.LogDebug("Obtendo {Count} veículos por IDs", idsList.Count);
+        
+        return await DbSet
+            .Where(v => idsList.Contains(v.Id))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task AdicionarRangeAsync(
+        IEnumerable<Veiculo> veiculos, 
+        CancellationToken cancellationToken = default)
+    {
+        var veiculosList = veiculos.ToList();
+        Logger.LogDebug("Adicionando {Count} veículos em lote", veiculosList.Count);
+        
+        await DbSet.AddRangeAsync(veiculosList, cancellationToken);
+        await Context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task RemoverRangeAsync(
+        IEnumerable<Veiculo> veiculos, 
+        CancellationToken cancellationToken = default)
+    {
+        var veiculosList = veiculos.ToList();
+        Logger.LogDebug("Removendo {Count} veículos em lote", veiculosList.Count);
+        
+        DbSet.RemoveRange(veiculosList);
+        await Context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<int> ContarAsync(
+        ISpecification<Veiculo> specification, 
+        CancellationToken cancellationToken = default)
+    {
+        var query = ApplySpecification(specification);
+        return await query.CountAsync(cancellationToken);
+    }
+
+    public async Task<decimal> ObterValorTotalAsync(
+        ISpecification<Veiculo> specification, 
+        CancellationToken cancellationToken = default)
+    {
+        var query = ApplySpecification(specification);
+        return await query.SumAsync(v => v.Valor, cancellationToken);
+    }
+
+    // Override base method to include related data
+    public override async Task<Veiculo?> ObterPorIdAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        Logger.LogDebug("Obtendo veículo completo com ID {Id}", id);
+        
+        return await DbSet
+            .Include(v => v.Manutencoes)
+            .FirstOrDefaultAsync(v => v.Id == id, cancellationToken);
+    }
+}
+```
+
+## Read-Only Repository for Queries
+
+```csharp
+public interface IVeiculoReadOnlyRepository
+{
+    Task<VeiculoDto?> ObterPorIdAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<PaginatedResult<VeiculoListDto>> ObterComPaginacaoAsync(
+        VeiculoFiltro filtro,
+        int pageNumber,
+        int pageSize,
+        CancellationToken cancellationToken = default);
+    Task<IEnumerable<VeiculoResumoDto>> ObterResumoAsync(CancellationToken cancellationToken = default);
+}
+
+public class VeiculoReadOnlyRepository : IVeiculoReadOnlyRepository
+{
+    private readonly ApplicationDbContext _context;
+    private readonly ILogger<VeiculoReadOnlyRepository> _logger;
+
+    public VeiculoReadOnlyRepository(ApplicationDbContext context, ILogger<VeiculoReadOnlyRepository> logger)
+    {
+        _context = context ?? throw new ArgumentNullException(nameof(context));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    public async Task<VeiculoDto?> ObterPorIdAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        _logger.LogDebug("Obtendo DTO do veículo {Id}", id);
+
+        return await _context.Veiculos
+            .AsNoTracking()
+            .Where(v => v.Id == id)
+            .Select(v => new VeiculoDto
+            {
+                Id = v.Id,
+                Placa = v.Placa.Valor,
+                Modelo = v.Modelo,
+                Ano = v.Ano,
+                Valor = v.Valor,
+                ProprietarioId = v.ProprietarioId,
+                QuantidadeManutencoes = v.Manutencoes.Count,
+                UltimaManutencao = v.Manutencoes.Max(m => m.Data),
+                DataCriacao = v.DataCriacao
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<PaginatedResult<VeiculoListDto>> ObterComPaginacaoAsync(
+        VeiculoFiltro filtro,
+        int pageNumber,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        _logger.LogDebug("Obtendo lista paginada de veículos");
+
+        var query = _context.Veiculos.AsNoTracking();
+
+        // Apply filters
+        if (!string.IsNullOrEmpty(filtro.Placa))
+            query = query.Where(v => v.Placa.Valor.Contains(filtro.Placa));
+
+        if (!string.IsNullOrEmpty(filtro.Modelo))
+            query = query.Where(v => v.Modelo.Contains(filtro.Modelo));
+
+        if (filtro.AnoMinimo.HasValue)
+            query = query.Where(v => v.Ano >= filtro.AnoMinimo.Value);
+
+        if (filtro.AnoMaximo.HasValue)
+            query = query.Where(v => v.Ano <= filtro.AnoMaximo.Value);
+
+        if (filtro.ProprietarioId.HasValue)
+            query = query.Where(v => v.ProprietarioId == filtro.ProprietarioId.Value);
+
+        if (filtro.ApenasAtivos)
+            query = query.Where(v => v.Ativo);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        var items = await query
+            .OrderBy(v => v.Placa.Valor)
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .Select(v => new VeiculoListDto
+            {
+                Id = v.Id,
+                Placa = v.Placa.Valor,
+                Modelo = v.Modelo,
+                Ano = v.Ano,
+                Valor = v.Valor,
+                Ativo = v.Ativo
+            })
+            .ToListAsync(cancellationToken);
+
+        return new PaginatedResult<VeiculoListDto>(items, totalCount, pageNumber, pageSize);
+    }
+
+    public async Task<IEnumerable<VeiculoResumoDto>> ObterResumoAsync(CancellationToken cancellationToken = default)
+    {
+        _logger.LogDebug("Obtendo resumo de veículos");
+
+        return await _context.Veiculos
+            .AsNoTracking()
+            .Where(v => v.Ativo)
+            .GroupBy(v => v.Ano)
+            .Select(g => new VeiculoResumoDto
+            {
+                Ano = g.Key,
+                Quantidade = g.Count(),
+                ValorTotal = g.Sum(v => v.Valor),
+                ValorMedio = g.Average(v => v.Valor)
+            })
+            .OrderBy(r => r.Ano)
+            .ToListAsync(cancellationToken);
+    }
+}
+```
+
+## Specification Pattern
+
+```csharp
+public interface ISpecification<T>
+{
+    Expression<Func<T, bool>> Criteria { get; }
+    List<Expression<Func<T, object>>> Includes { get; }
+    Expression<Func<T, object>>? OrderBy { get; }
+    Expression<Func<T, object>>? OrderByDescending { get; }
+    int Take { get; }
+    int Skip { get; }
+    bool IsPagingEnabled { get; }
+}
+
+public class VeiculoSpecification : BaseSpecification<Veiculo>
+{
+    public VeiculoSpecification(VeiculoFiltro filtro)
+    {
+        // Apply filters based on criteria
+        if (!string.IsNullOrEmpty(filtro.Placa))
+            AddCriteria(v => v.Placa.Valor.Contains(filtro.Placa));
+
+        if (!string.IsNullOrEmpty(filtro.Modelo))
+            AddCriteria(v => v.Modelo.Contains(filtro.Modelo));
+
+        if (filtro.AnoMinimo.HasValue)
+            AddCriteria(v => v.Ano >= filtro.AnoMinimo.Value);
+
+        if (filtro.AnoMaximo.HasValue)
+            AddCriteria(v => v.Ano <= filtro.AnoMaximo.Value);
+
+        if (filtro.ProprietarioId.HasValue)
+            AddCriteria(v => v.ProprietarioId == filtro.ProprietarioId.Value);
+
+        if (filtro.ApenasAtivos)
+            AddCriteria(v => v.Ativo);
+
+        // Include related entities
+        AddInclude(v => v.Manutencoes);
+
+        // Default ordering
+        AddOrderBy(v => v.Placa.Valor);
+    }
+
+    public VeiculoSpecification ComPlaca(string placa)
+    {
+        if (!string.IsNullOrEmpty(placa))
+            AddCriteria(v => v.Placa.Valor == placa);
+        return this;
+    }
+
+    public VeiculoSpecification ComModelo(string modelo)
+    {
+        if (!string.IsNullOrEmpty(modelo))
+            AddCriteria(v => v.Modelo.Contains(modelo));
+        return this;
+    }
+
+    public VeiculoSpecification ComAno(int ano)
+    {
+        AddCriteria(v => v.Ano == ano);
+        return this;
+    }
+
+    public VeiculoSpecification ApenasAtivos()
+    {
+        AddCriteria(v => v.Ativo);
+        return this;
+    }
+}
+```
+
+## Unit of Work Pattern
+
+```csharp
+public interface IUnitOfWork : IDisposable
+{
+    IVeiculoRepository Veiculos { get; }
+    IProprietarioRepository Proprietarios { get; }
+    IManutencaoRepository Manutencoes { get; }
+    
+    Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+    Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default);
+}
+
+public class UnitOfWork : IUnitOfWork
+{
+    private readonly ApplicationDbContext _context;
+    private IVeiculoRepository? _veiculos;
+    private IProprietarioRepository? _proprietarios;
+    private IManutencaoRepository? _manutencoes;
+
+    public UnitOfWork(ApplicationDbContext context)
+    {
+        _context = context ?? throw new ArgumentNullException(nameof(context));
+    }
+
+    public IVeiculoRepository Veiculos =>
+        _veiculos ??= new VeiculoRepository(_context, _logger);
+
+    public IProprietarioRepository Proprietarios =>
+        _proprietarios ??= new ProprietarioRepository(_context, _logger);
+
+    public IManutencaoRepository Manutencoes =>
+        _manutencoes ??= new ManutencaoRepository(_context, _logger);
+
+    public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        return await _context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default)
+    {
+        return await _context.Database.BeginTransactionAsync(cancellationToken);
+    }
+
+    public void Dispose()
+    {
+        _context?.Dispose();
+    }
+}
+```
+
+## Testing Repositories
+
+### Integration Testing with InMemory Database
+```csharp
+public class VeiculoRepositoryTests : IDisposable
+{
+    private readonly ApplicationDbContext _context;
+    private readonly VeiculoRepository _repository;
+    private readonly ILogger<VeiculoRepository> _logger;
+
+    public VeiculoRepositoryTests()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+            .Options;
+
+        _context = new ApplicationDbContext(options);
+        _logger = Mock.Of<ILogger<VeiculoRepository>>();
+        _repository = new VeiculoRepository(_context, _logger);
+    }
+
+    [Fact]
+    public async Task AdicionarAsync_ComVeiculoValido_DeveAdicionarERetornar()
+    {
+        // Arrange
+        var veiculo = new Veiculo("ABC1234", "Toyota Corolla", 2023, 50000);
+
+        // Act
+        var resultado = await _repository.AdicionarAsync(veiculo);
+
+        // Assert
+        Assert.NotNull(resultado);
+        Assert.Equal(veiculo.Id, resultado.Id);
+        
+        var veiculoSalvo = await _context.Veiculos.FindAsync(veiculo.Id);
+        Assert.NotNull(veiculoSalvo);
+    }
+
+    [Fact]
+    public async Task ObterPorPlacaAsync_ComPlacaExistente_DeveRetornarVeiculo()
+    {
+        // Arrange
+        var veiculo = new Veiculo("XYZ9876", "Honda Civic", 2022, 45000);
+        await _repository.AdicionarAsync(veiculo);
+
+        // Act
+        var resultado = await _repository.ObterPorPlacaAsync("XYZ9876");
+
+        // Assert
+        Assert.NotNull(resultado);
+        Assert.Equal(veiculo.Id, resultado.Id);
+        Assert.Equal("XYZ9876", resultado.Placa.Valor);
+    }
+
+    public void Dispose()
+    {
+        _context?.Dispose();
+    }
+}
+```
+
+## Best Practices
+
+1. **Interface Segregation**: Define repository interfaces in domain layer
+2. **Async Operations**: Use async/await for all database operations
+3. **Logging**: Log all repository operations with structured logging
+4. **Error Handling**: Handle and log database exceptions appropriately
+5. **Specifications**: Use specification pattern for complex queries
+6. **Read-Only Queries**: Use AsNoTracking for read-only operations
+7. **Projections**: Use projections for DTOs to optimize data transfer
+8. **Unit of Work**: Implement Unit of Work for transaction management
+9. **Testing**: Use integration tests with real database scenarios
+10. **Performance**: Monitor and optimize query performance
+
+This component ensures efficient, maintainable, and testable data access following Repository and Unit of Work patterns with Entity Framework Core.

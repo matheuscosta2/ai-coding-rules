@@ -1,0 +1,852 @@
+---
+description: This rule provides comprehensive security guidelines for .NET Web API development, covering authentication, authorization, data protection, and security best practices specific to Localiza standards.
+globs: **/*.{cs,json,yml}
+rules: @api-authentication,@api-authorization,@api-middleware,@api-configuration
+rules_dependencies: dotnet-api-style-guide, dotnet-api-components-complete
+---
+
+# .NET Web API Security Guide: Comprehensive Security Standards
+
+This guide provides detailed security standards for developing secure .NET Web APIs at Localiza, covering authentication, authorization, data protection, and threat mitigation.
+
+> **💡 Note**: For detailed implementation examples, refer to the specific component rules: @api-authentication, @api-authorization, @api-middleware, @api-configuration.
+
+## 1. Authentication Implementation
+
+### 1.1. JWT Bearer Token Authentication
+
+```csharp
+// Program.cs - Authentication Configuration
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.Authority = builder.Configuration["Authentication:Authority"];
+        options.Audience = builder.Configuration["Authentication:Audience"];
+        options.RequireHttpsMetadata = true;
+        options.SaveToken = false;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuerSigningKey = true,
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromMinutes(5),
+            RoleClaimType = ClaimTypes.Role,
+            NameClaimType = ClaimTypes.NameIdentifier
+        };
+
+        options.Events = new JwtBearerEvents
+        {
+            OnAuthenticationFailed = context =>
+            {
+                var logger = context.HttpContext.RequestServices.GetRequiredService<ILogger<Program>>();
+                logger.LogWarning("Authentication failed: {Error}", context.Exception.Message);
+                return Task.CompletedTask;
+            },
+            OnTokenValidated = context =>
+            {
+                var logger = context.HttpContext.RequestServices.GetRequiredService<ILogger<Program>>();
+                var userId = context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                logger.LogInformation("Token validated for user: {UserId}", userId);
+                return Task.CompletedTask;
+            }
+        };
+    });
+```
+
+### 1.2. Custom Authentication Service
+
+```csharp
+public interface IAuthenticationService
+{
+    Task<AuthenticationResult> AuthenticateAsync(string token, CancellationToken cancellationToken = default);
+    Task<bool> ValidateTokenAsync(string token, CancellationToken cancellationToken = default);
+    Task RevokeTokenAsync(string token, CancellationToken cancellationToken = default);
+}
+
+public class AuthenticationService : IAuthenticationService
+{
+    private readonly ITokenService _tokenService;
+    private readonly IUserRepository _userRepository;
+    private readonly ILogger<AuthenticationService> _logger;
+    private readonly IDistributedCache _cache;
+
+    public AuthenticationService(
+        ITokenService tokenService,
+        IUserRepository userRepository,
+        ILogger<AuthenticationService> logger,
+        IDistributedCache cache)
+    {
+        _tokenService = tokenService ?? throw new ArgumentNullException(nameof(tokenService));
+        _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _cache = cache ?? throw new ArgumentNullException(nameof(cache));
+    }
+
+    public async Task<AuthenticationResult> AuthenticateAsync(string token, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            // 1. Validate token format and signature
+            var tokenClaims = await _tokenService.ValidateTokenAsync(token, cancellationToken);
+            if (tokenClaims == null)
+            {
+                return AuthenticationResult.Failed("Token inválido");
+            }
+
+            // 2. Check if token is blacklisted
+            var tokenHash = ComputeTokenHash(token);
+            var isBlacklisted = await _cache.GetStringAsync($"blacklist:{tokenHash}", cancellationToken);
+            if (!string.IsNullOrEmpty(isBlacklisted))
+            {
+                return AuthenticationResult.Failed("Token revogado");
+            }
+
+            // 3. Validate user exists and is active
+            var userId = tokenClaims.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (string.IsNullOrEmpty(userId))
+            {
+                return AuthenticationResult.Failed("Token não contém ID do usuário");
+            }
+
+            var user = await _userRepository.ObterPorIdAsync(Guid.Parse(userId), cancellationToken);
+            if (user == null || !user.IsActive)
+            {
+                return AuthenticationResult.Failed("Usuário inativo ou não encontrado");
+            }
+
+            _logger.LogInformation("Usuário autenticado com sucesso: {UserId}", userId);
+            return AuthenticationResult.Success(tokenClaims);
+        }
+        catch (SecurityTokenException ex)
+        {
+            _logger.LogWarning("Token de segurança inválido: {Error}", ex.Message);
+            return AuthenticationResult.Failed("Token de segurança inválido");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Erro durante autenticação");
+            return AuthenticationResult.Failed("Erro interno de autenticação");
+        }
+    }
+
+    private static string ComputeTokenHash(string token)
+    {
+        using var sha256 = SHA256.Create();
+        var hashBytes = sha256.ComputeHash(Encoding.UTF8.GetBytes(token));
+        return Convert.ToBase64String(hashBytes);
+    }
+}
+```
+
+## 2. Authorization Implementation
+
+### 2.1. Role-Based Authorization
+
+```csharp
+// Authorization Configuration
+builder.Services.AddAuthorization(options =>
+{
+    // Default policy
+    options.DefaultPolicy = new AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .RequireClaim("scope", "api.access")
+        .Build();
+
+    // Role-based policies
+    options.AddPolicy("AdminOnly", policy =>
+        policy.RequireRole("Admin"));
+
+    options.AddPolicy("ManagerOrAdmin", policy =>
+        policy.RequireRole("Manager", "Admin"));
+
+    options.AddPolicy("VeiculoRead", policy =>
+        policy.RequireClaim("permissions", "veiculo:read"));
+
+    options.AddPolicy("VeiculoWrite", policy =>
+        policy.RequireClaim("permissions", "veiculo:write"));
+
+    // Custom requirement policies
+    options.AddPolicy("VeiculoOwner", policy =>
+        policy.Requirements.Add(new VeiculoOwnerRequirement()));
+});
+
+// Custom Authorization Requirement
+public class VeiculoOwnerRequirement : IAuthorizationRequirement { }
+
+public class VeiculoOwnerAuthorizationHandler : AuthorizationHandler<VeiculoOwnerRequirement>
+{
+    private readonly IVeiculoRepository _veiculoRepository;
+    private readonly IHttpContextAccessor _httpContextAccessor;
+
+    public VeiculoOwnerAuthorizationHandler(
+        IVeiculoRepository veiculoRepository,
+        IHttpContextAccessor httpContextAccessor)
+    {
+        _veiculoRepository = veiculoRepository;
+        _httpContextAccessor = httpContextAccessor;
+    }
+
+    protected override async Task HandleRequirementAsync(
+        AuthorizationHandlerContext context,
+        VeiculoOwnerRequirement requirement)
+    {
+        var userId = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrEmpty(userId))
+        {
+            context.Fail();
+            return;
+        }
+
+        // Get vehicle ID from route
+        var httpContext = _httpContextAccessor.HttpContext;
+        if (httpContext?.Request.RouteValues.TryGetValue("id", out var veiculoIdValue) == true &&
+            Guid.TryParse(veiculoIdValue?.ToString(), out var veiculoId))
+        {
+            var veiculo = await _veiculoRepository.ObterPorIdAsync(veiculoId);
+            if (veiculo?.ProprietarioId.ToString() == userId)
+            {
+                context.Succeed(requirement);
+                return;
+            }
+        }
+
+        context.Fail();
+    }
+}
+```
+
+### 2.2. Attribute-Based Authorization
+
+```csharp
+// Controller with Authorization
+[ApiController]
+[Route("api/[controller]")]
+[Authorize] // Requires authentication
+public class VeiculoController : ControllerBase
+{
+    [HttpGet]
+    [Authorize(Policy = "VeiculoRead")]
+    public async Task<ActionResult<IEnumerable<VeiculoDto>>> ListarVeiculos()
+    {
+        // Implementation
+    }
+
+    [HttpPost]
+    [Authorize(Policy = "VeiculoWrite")]
+    public async Task<ActionResult<VeiculoDto>> CriarVeiculo([FromBody] InserirVeiculoCommand command)
+    {
+        // Implementation
+    }
+
+    [HttpGet("{id}")]
+    [Authorize(Policy = "VeiculoOwner")]
+    public async Task<ActionResult<VeiculoDto>> ObterVeiculo(Guid id)
+    {
+        // Implementation
+    }
+
+    [HttpDelete("{id}")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> RemoverVeiculo(Guid id)
+    {
+        // Implementation
+    }
+}
+```
+
+## 3. Data Protection and Encryption
+
+### 3.1. Sensitive Data Protection
+
+```csharp
+public interface IDataProtectionService
+{
+    string ProtectSensitiveData(string data);
+    string UnprotectSensitiveData(string protectedData);
+    string HashPassword(string password);
+    bool VerifyPassword(string password, string hash);
+}
+
+public class DataProtectionService : IDataProtectionService
+{
+    private readonly IDataProtector _protector;
+    private readonly ILogger<DataProtectionService> _logger;
+
+    public DataProtectionService(IDataProtectionProvider protectionProvider, ILogger<DataProtectionService> logger)
+    {
+        _protector = protectionProvider.CreateProtector("CompanyName.SensitiveData.v1");
+        _logger = logger;
+    }
+
+    public string ProtectSensitiveData(string data)
+    {
+        if (string.IsNullOrEmpty(data))
+            return data;
+
+        try
+        {
+            return _protector.Protect(data);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Erro ao proteger dados sensíveis");
+            throw new SecurityException("Erro ao proteger dados", ex);
+        }
+    }
+
+    public string UnprotectSensitiveData(string protectedData)
+    {
+        if (string.IsNullOrEmpty(protectedData))
+            return protectedData;
+
+        try
+        {
+            return _protector.Unprotect(protectedData);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Erro ao desproteger dados sensíveis");
+            throw new SecurityException("Erro ao desproteger dados", ex);
+        }
+    }
+
+    public string HashPassword(string password)
+    {
+        return BCrypt.Net.BCrypt.HashPassword(password, BCrypt.Net.BCrypt.GenerateSalt(12));
+    }
+
+    public bool VerifyPassword(string password, string hash)
+    {
+        try
+        {
+            return BCrypt.Net.BCrypt.Verify(password, hash);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Erro ao verificar senha");
+            return false;
+        }
+    }
+}
+```
+
+### 3.2. Encryption for Data in Transit
+
+```csharp
+// HTTPS Configuration in Program.cs
+builder.Services.Configure<HttpsRedirectionOptions>(options =>
+{
+    options.RedirectStatusCode = StatusCodes.Status308PermanentRedirect;
+    options.HttpsPort = 443;
+});
+
+// HSTS Configuration
+builder.Services.AddHsts(options =>
+{
+    options.Preload = true;
+    options.IncludeSubDomains = true;
+    options.MaxAge = TimeSpan.FromDays(365);
+});
+
+// Certificate validation for HttpClient
+builder.Services.AddHttpClient<ExternalApiService>(client =>
+{
+    client.BaseAddress = new Uri("https://external-api.com");
+})
+.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler()
+{
+    ServerCertificateCustomValidationCallback = (message, cert, chain, sslPolicyErrors) =>
+    {
+        // Custom certificate validation logic
+        return sslPolicyErrors == SslPolicyErrors.None;
+    }
+});
+```
+
+## 4. Input Validation and Sanitization
+
+### 4.1. Comprehensive Input Validation
+
+```csharp
+public class SecureInserirVeiculoCommandValidator : AbstractValidator<InserirVeiculoCommand>
+{
+    public SecureInserirVeiculoCommandValidator()
+    {
+        RuleFor(x => x.Placa)
+            .NotEmpty()
+            .WithMessage("Placa é obrigatória")
+            .Length(7, 8)
+            .WithMessage("Placa deve ter entre 7 e 8 caracteres")
+            .Matches(@"^[A-Z0-9\-]*$")
+            .WithMessage("Placa contém caracteres inválidos")
+            .Must(NotContainSqlInjectionPatterns)
+            .WithMessage("Entrada contém padrões suspeitos");
+
+        RuleFor(x => x.Modelo)
+            .NotEmpty()
+            .WithMessage("Modelo é obrigatório")
+            .Length(2, 100)
+            .WithMessage("Modelo deve ter entre 2 e 100 caracteres")
+            .Must(NotContainHtmlTags)
+            .WithMessage("Modelo não pode conter tags HTML")
+            .Must(NotContainScriptContent)
+            .WithMessage("Modelo não pode conter scripts");
+
+        RuleFor(x => x.Valor)
+            .GreaterThan(0)
+            .WithMessage("Valor deve ser maior que zero")
+            .LessThanOrEqualTo(10_000_000)
+            .WithMessage("Valor excede o limite máximo");
+    }
+
+    private bool NotContainSqlInjectionPatterns(string input)
+    {
+        if (string.IsNullOrEmpty(input))
+            return true;
+
+        var sqlInjectionPatterns = new[]
+        {
+            @"('|(\')|(\%27)|(\')|(\%2527))",
+            @"(\-\-)|(\%2D\%2D)",
+            @"(;)|(\%3B)",
+            @"(\*)|(\%2A)",
+            @"(xp_)",
+            @"(sp_)",
+            @"(\bselect\b)|(\binsert\b)|(\bupdate\b)|(\bdelete\b)|(\bdrop\b)|(\bcreate\b)|(\balter\b)"
+        };
+
+        return !sqlInjectionPatterns.Any(pattern =>
+            Regex.IsMatch(input, pattern, RegexOptions.IgnoreCase));
+    }
+
+    private bool NotContainHtmlTags(string input)
+    {
+        if (string.IsNullOrEmpty(input))
+            return true;
+
+        return !Regex.IsMatch(input, @"<[^>]*>", RegexOptions.IgnoreCase);
+    }
+
+    private bool NotContainScriptContent(string input)
+    {
+        if (string.IsNullOrEmpty(input))
+            return true;
+
+        var scriptPatterns = new[]
+        {
+            @"<script[^>]*>.*?</script>",
+            @"javascript:",
+            @"vbscript:",
+            @"onload=",
+            @"onerror=",
+            @"onclick="
+        };
+
+        return !scriptPatterns.Any(pattern =>
+            Regex.IsMatch(input, pattern, RegexOptions.IgnoreCase | RegexOptions.Singleline));
+    }
+}
+```
+
+### 4.2. Input Sanitization Service
+
+```csharp
+public interface IInputSanitizationService
+{
+    string SanitizeHtml(string input);
+    string SanitizeForDatabase(string input);
+    string RemoveControlCharacters(string input);
+}
+
+public class InputSanitizationService : IInputSanitizationService
+{
+    private readonly HtmlSanitizer _htmlSanitizer;
+
+    public InputSanitizationService()
+    {
+        _htmlSanitizer = new HtmlSanitizer();
+        _htmlSanitizer.AllowedTags.Clear(); // Remove all HTML tags
+        _htmlSanitizer.AllowedAttributes.Clear();
+    }
+
+    public string SanitizeHtml(string input)
+    {
+        if (string.IsNullOrEmpty(input))
+            return input;
+
+        return _htmlSanitizer.Sanitize(input);
+    }
+
+    public string SanitizeForDatabase(string input)
+    {
+        if (string.IsNullOrEmpty(input))
+            return input;
+
+        // Remove potential SQL injection characters
+        return input
+            .Replace("'", "''")
+            .Replace(";", "")
+            .Replace("--", "")
+            .Replace("/*", "")
+            .Replace("*/", "")
+            .Replace("xp_", "")
+            .Replace("sp_", "");
+    }
+
+    public string RemoveControlCharacters(string input)
+    {
+        if (string.IsNullOrEmpty(input))
+            return input;
+
+        return new string(input.Where(c => !char.IsControl(c) || c == '\n' || c == '\r' || c == '\t').ToArray());
+    }
+}
+```
+
+## 5. Security Headers and Middleware
+
+### 5.1. Security Headers Middleware
+
+```csharp
+public class SecurityHeadersMiddleware
+{
+    private readonly RequestDelegate _next;
+    private readonly SecurityHeadersOptions _options;
+
+    public SecurityHeadersMiddleware(RequestDelegate next, SecurityHeadersOptions options)
+    {
+        _next = next;
+        _options = options;
+    }
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        // Security headers
+        context.Response.Headers.Add("X-Content-Type-Options", "nosniff");
+        context.Response.Headers.Add("X-Frame-Options", "DENY");
+        context.Response.Headers.Add("X-XSS-Protection", "1; mode=block");
+        context.Response.Headers.Add("Referrer-Policy", "strict-origin-when-cross-origin");
+        
+        // Content Security Policy
+        var csp = "default-src 'self'; " +
+                  "script-src 'self' 'unsafe-inline'; " +
+                  "style-src 'self' 'unsafe-inline'; " +
+                  "img-src 'self' data: https:; " +
+                  "font-src 'self'; " +
+                  "connect-src 'self'; " +
+                  "frame-ancestors 'none'";
+        context.Response.Headers.Add("Content-Security-Policy", csp);
+
+        // HSTS (only over HTTPS)
+        if (context.Request.IsHttps)
+        {
+            context.Response.Headers.Add("Strict-Transport-Security", 
+                "max-age=31536000; includeSubDomains; preload");
+        }
+
+        // Remove server information
+        context.Response.Headers.Remove("Server");
+        context.Response.Headers.Add("Server", "Localiza-API");
+
+        await _next(context);
+    }
+}
+
+public class SecurityHeadersOptions
+{
+    public bool EnableHsts { get; set; } = true;
+    public bool EnableContentSecurityPolicy { get; set; } = true;
+    public string CustomCsp { get; set; } = null;
+}
+```
+
+### 5.2. Rate Limiting Middleware
+
+```csharp
+public class RateLimitingMiddleware
+{
+    private readonly RequestDelegate _next;
+    private readonly IDistributedCache _cache;
+    private readonly RateLimitOptions _options;
+    private readonly ILogger<RateLimitingMiddleware> _logger;
+
+    public RateLimitingMiddleware(
+        RequestDelegate next,
+        IDistributedCache cache,
+        RateLimitOptions options,
+        ILogger<RateLimitingMiddleware> logger)
+    {
+        _next = next;
+        _cache = cache;
+        _options = options;
+        _logger = logger;
+    }
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        var clientId = GetClientIdentifier(context);
+        var key = $"rate_limit:{clientId}";
+
+        var currentRequests = await GetCurrentRequestCount(key);
+        
+        if (currentRequests >= _options.MaxRequests)
+        {
+            _logger.LogWarning("Rate limit exceeded for client {ClientId}", clientId);
+            
+            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            context.Response.Headers.Add("Retry-After", _options.WindowDuration.TotalSeconds.ToString());
+            
+            await context.Response.WriteAsync("Rate limit exceeded. Please try again later.");
+            return;
+        }
+
+        await IncrementRequestCount(key);
+        await _next(context);
+    }
+
+    private string GetClientIdentifier(HttpContext context)
+    {
+        // Try to get user ID first
+        var userId = context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (!string.IsNullOrEmpty(userId))
+            return $"user:{userId}";
+
+        // Fall back to IP address
+        var ipAddress = context.Connection.RemoteIpAddress?.ToString();
+        return $"ip:{ipAddress}";
+    }
+
+    private async Task<int> GetCurrentRequestCount(string key)
+    {
+        var countString = await _cache.GetStringAsync(key);
+        return int.TryParse(countString, out var count) ? count : 0;
+    }
+
+    private async Task IncrementRequestCount(string key)
+    {
+        var currentCount = await GetCurrentRequestCount(key);
+        var newCount = currentCount + 1;
+        
+        var options = new DistributedCacheEntryOptions
+        {
+            AbsoluteExpirationRelativeToNow = _options.WindowDuration
+        };
+
+        await _cache.SetStringAsync(key, newCount.ToString(), options);
+    }
+}
+
+public class RateLimitOptions
+{
+    public int MaxRequests { get; set; } = 100;
+    public TimeSpan WindowDuration { get; set; } = TimeSpan.FromMinutes(1);
+}
+```
+
+## 6. Audit Logging and Security Monitoring
+
+### 6.1. Security Audit Service
+
+```csharp
+public interface ISecurityAuditService
+{
+    Task LogAuthenticationAttemptAsync(string userId, bool success, string ipAddress, string userAgent);
+    Task LogAuthorizationFailureAsync(string userId, string resource, string action, string reason);
+    Task LogSensitiveDataAccessAsync(string userId, string resourceType, string resourceId);
+    Task LogSecurityEventAsync(SecurityEventType eventType, string details, string userId = null);
+}
+
+public class SecurityAuditService : ISecurityAuditService
+{
+    private readonly ILogger<SecurityAuditService> _logger;
+    private readonly IAuditRepository _auditRepository;
+
+    public SecurityAuditService(ILogger<SecurityAuditService> logger, IAuditRepository auditRepository)
+    {
+        _logger = logger;
+        _auditRepository = auditRepository;
+    }
+
+    public async Task LogAuthenticationAttemptAsync(string userId, bool success, string ipAddress, string userAgent)
+    {
+        var auditEvent = new SecurityAuditEvent
+        {
+            EventType = SecurityEventType.AuthenticationAttempt,
+            UserId = userId,
+            Success = success,
+            IpAddress = ipAddress,
+            UserAgent = userAgent,
+            Timestamp = DateTime.UtcNow,
+            Details = success ? "Authentication successful" : "Authentication failed"
+        };
+
+        await _auditRepository.SaveAuditEventAsync(auditEvent);
+
+        if (success)
+        {
+            _logger.LogInformation("Successful authentication for user {UserId} from {IpAddress}", userId, ipAddress);
+        }
+        else
+        {
+            _logger.LogWarning("Failed authentication attempt for user {UserId} from {IpAddress}", userId, ipAddress);
+        }
+    }
+
+    public async Task LogAuthorizationFailureAsync(string userId, string resource, string action, string reason)
+    {
+        var auditEvent = new SecurityAuditEvent
+        {
+            EventType = SecurityEventType.AuthorizationFailure,
+            UserId = userId,
+            Success = false,
+            Resource = resource,
+            Action = action,
+            Timestamp = DateTime.UtcNow,
+            Details = $"Authorization failed: {reason}"
+        };
+
+        await _auditRepository.SaveAuditEventAsync(auditEvent);
+
+        _logger.LogWarning("Authorization failed for user {UserId} accessing {Resource} with action {Action}: {Reason}",
+            userId, resource, action, reason);
+    }
+
+    public async Task LogSensitiveDataAccessAsync(string userId, string resourceType, string resourceId)
+    {
+        var auditEvent = new SecurityAuditEvent
+        {
+            EventType = SecurityEventType.SensitiveDataAccess,
+            UserId = userId,
+            Success = true,
+            Resource = resourceType,
+            ResourceId = resourceId,
+            Timestamp = DateTime.UtcNow,
+            Details = $"Sensitive data access: {resourceType}:{resourceId}"
+        };
+
+        await _auditRepository.SaveAuditEventAsync(auditEvent);
+
+        _logger.LogInformation("Sensitive data accessed by user {UserId}: {ResourceType}:{ResourceId}",
+            userId, resourceType, resourceId);
+    }
+}
+
+public enum SecurityEventType
+{
+    AuthenticationAttempt,
+    AuthorizationFailure,
+    SensitiveDataAccess,
+    SuspiciousActivity,
+    DataBreach,
+    ConfigurationChange
+}
+```
+
+## 7. Secure Configuration Management
+
+### 7.1. Configuration Security
+
+```csharp
+// appsettings.json - Never store secrets here
+{
+  "Authentication": {
+    "Authority": "https://identity.localiza.com",
+    "Audience": "localiza-api"
+  },
+  "ConnectionStrings": {
+    // Use connection string references, not actual connection strings
+    "DefaultConnection": "#{DatabaseConnectionString}#"
+  },
+  "Security": {
+    "RequireHttps": true,
+    "EnableAuditLogging": true,
+    "MaxRequestSize": 10485760,
+    "AllowedOrigins": [
+      "https://app.localiza.com",
+      "https://admin.localiza.com"
+    ]
+  }
+}
+
+// Secure configuration loading
+public static class SecureConfigurationExtensions
+{
+    public static IServiceCollection AddSecureConfiguration(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        // Validate required security configurations
+        var requiredConfigs = new[]
+        {
+            "Authentication:Authority",
+            "Authentication:Audience",
+            "Security:RequireHttps"
+        };
+
+        foreach (var config in requiredConfigs)
+        {
+            if (string.IsNullOrEmpty(configuration[config]))
+            {
+                throw new InvalidOperationException($"Required configuration '{config}' is missing");
+            }
+        }
+
+        // Validate HTTPS requirement in production
+        if (configuration["ASPNETCORE_ENVIRONMENT"] == "Production")
+        {
+            var requireHttps = configuration.GetValue<bool>("Security:RequireHttps");
+            if (!requireHttps)
+            {
+                throw new InvalidOperationException("HTTPS is required in production environment");
+            }
+        }
+
+        return services;
+    }
+}
+```
+
+## 8. API Security Best Practices Checklist
+
+### 8.1. Authentication & Authorization
+- ✅ Implement JWT Bearer token authentication
+- ✅ Use role-based and policy-based authorization
+- ✅ Validate token signatures and expiration
+- ✅ Implement token blacklisting for logout
+- ✅ Use secure password hashing (BCrypt)
+- ✅ Implement account lockout after failed attempts
+
+### 8.2. Data Protection
+- ✅ Encrypt sensitive data at rest
+- ✅ Use HTTPS for all communications
+- ✅ Implement data masking for logs
+- ✅ Use secure random number generation
+- ✅ Implement proper key management
+- ✅ Sanitize all user inputs
+
+### 8.3. API Security
+- ✅ Implement rate limiting
+- ✅ Use security headers (HSTS, CSP, etc.)
+- ✅ Validate content types
+- ✅ Implement proper CORS policies
+- ✅ Use versioning for API endpoints
+- ✅ Implement request/response size limits
+
+### 8.4. Monitoring & Logging
+- ✅ Log all authentication attempts
+- ✅ Log authorization failures
+- ✅ Monitor for suspicious activities
+- ✅ Implement security alerting
+- ✅ Audit sensitive data access
+- ✅ Use structured logging
+
+### 8.5. Error Handling
+- ✅ Never expose stack traces in production
+- ✅ Use generic error messages for security
+- ✅ Log detailed errors internally
+- ✅ Implement proper exception handling
+- ✅ Return consistent error formats
+- ✅ Avoid information disclosure
+
+This security guide ensures comprehensive protection for .NET Web APIs following industry best practices and security standards specific to Localiza's requirements.

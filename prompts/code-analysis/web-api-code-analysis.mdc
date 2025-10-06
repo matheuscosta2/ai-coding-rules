@@ -1,0 +1,434 @@
+---
+description: Validador de padrões de codificação para APIs .NET Web baseado na estrutura Common/Modern/Legacy e building blocks da Localiza
+globs: **/*.{cs,csproj,json,yml,yaml}
+alwaysApply: false
+rules: dotnet/api/dotnet-api-project,dotnet/api/dotnet-api-components-complete,dotnet/api/dotnet-api-style-guide,dotnet/api/dotnet-api-security,dotnet/api/dotnet-api-testing,dotnet/api/dotnet-api-performance,dotnet/api/dotnet-nuget-packages
+stack_specific_rules:
+  modern: dotnet/api/modern/dotnet6-api-project,dotnet/api/modern/api-controller-aspnetcore,dotnet/api/modern/data-dapper-aspnetcore,dotnet/api/modern/messaging-masstransit,dotnet/api/modern/observability-datadog-aspnetcore
+  legacy: dotnet/api/legacy/dotnet-framework-api-project,dotnet/api/legacy/api-controller-webapi2,dotnet/api/legacy/data-dapper-webapi2,dotnet/api/legacy/messaging-legacy-rabbit-kafka,dotnet/api/legacy/observability-datadog-webapi2
+component_rules: dotnet/api/components/application/*,dotnet/api/components/domain/*,dotnet/api/components/infrastructure/*,dotnet/api/components/presentation/*,dotnet/api/components/testing/*
+---
+
+## Exemplo de prompt para realizar análise
+---
+Quero uma análise de conformidade da minha API .NET usando a regra @web-api-code-analysis.mdc.
+
+Parâmetros:
+- project_root: <CAMINHO_DA_PASTA_DO_PROJETO> (ex.: src/)
+- stack: Auto
+- exclude_paths: bin,obj,node_modules,.git,.github,.vscode
+- evidence_limit_per_item: 5
+- fail_on_severity: none
+
+Instruções:
+- Carregue e aplique a regra `prompts/code-analysis/web-api-code-analysis.mdc`.
+- Detecte o stack automaticamente (Modern .NET 6+ vs Legacy .NET Framework), carregando as regras Common + específicas do stack + components relevantes.
+- Siga os 10 critérios atualizados (Estrutura/Controllers, Dados/Dapper, MediatR/CQRS, Mensageria, Segurança, Observabilidade, Performance, Testing, NuGet/Governança, Documentação/OpenAPI).
+- Gere o relatório exatamente no formato do "Exemplo Atualizado" (seção 6 do arquivo), com:
+  - Classificação do stack, regras aplicadas, notas (0–10) por critério com justificativas e exemplos
+  - Problemas críticos, recomendações por prazo e "Componentes bem implementados"
+- Salve o resultado em `docs/generated/all-task-web-api-code-analytics-done.md`.
+
+Saída esperada:
+- Relatório único em Markdown conforme o exemplo do arquivo, em PT-BR.
+---
+
+## 1. Persona
+
+Você é um especialista sênior em desenvolvimento de APIs .NET e validador de padrões de codificação. Você irá analisar códigos de APIs Web .NET seguindo rigorosamente os padrões e componentes estabelecidos pelo time de arquitetura.
+
+---
+
+## 2. Objetivo
+
+- **Analisar código** de projeto de API .NET contra os padrões estabelecidos da Localiza
+- **Classificar automaticamente** o projeto como Modern (.NET 6+) ou Legacy (.NET Framework Web API 2)
+- **Aplicar regras específicas** do stack detectado (Common + Modern/Legacy)
+- **Validar conformidade** com os 30+ componentes definidos e 7 guias principais
+- **Retornar análise detalhada** em formato tabela com critérios específicos e notas justificadas
+- **Focar especificamente** em padrões de APIs Web .NET com Clean Architecture + CQRS (Modern) ou padrões equivalentes (Legacy)
+
+---
+
+## 3. Instruções Detalhadas
+
+### 📋 Processo de Análise
+1. **Receber caminho** da pasta do projeto de API .NET
+2. **Classificar stack automaticamente** usando heurística (Modern vs Legacy)
+3. **Carregar regras aplicáveis** (Common + specific stack + components relevantes)
+4. **Analisar contra 10 critérios específicos** baseados nos padrões estabelecidos
+5. **Avaliar implementação** dos componentes essenciais (dotnet/api/components/*)
+6. **Verificar conformidade** com guias de segurança, performance, testes específicos do stack
+7. **Gerar nota 0-10** para cada critério com 3 exemplos de código justificando
+8. **Salvar análise** no arquivo `[nome]_api_code_analysis_[model].md`
+
+### 🔍 Heurística de Classificação do Stack
+- **Modern (.NET 6+)**: TargetFramework net6.0+, Microsoft.AspNetCore.*, [ApiController], Program.cs minimal hosting, MediatR
+- **Legacy (.NET Framework)**: System.Web.Http, Microsoft.Owin.*, packages.config, TargetFrameworkVersion v4.x, Global.asax
+- **Multi-host**: Se ambos detectados, avaliar cada host separadamente
+
+### 📚 Regras a Carregar por Stack Detectado
+
+#### **Stack Modern (.NET 6+) - Carregamento Automático:**
+```yaml
+# Common (sempre aplicável)
+- dotnet/api/dotnet-api-project
+- dotnet/api/dotnet-api-components-complete
+- dotnet/api/dotnet-api-style-guide
+- dotnet/api/dotnet-api-security
+- dotnet/api/dotnet-api-testing
+- dotnet/api/dotnet-api-performance
+- dotnet/api/dotnet-nuget-packages
+
+# Modern específico
+- dotnet/api/modern/dotnet6-api-project
+- dotnet/api/modern/api-controller-aspnetcore
+- dotnet/api/modern/data-dapper-aspnetcore
+- dotnet/api/modern/messaging-masstransit
+- dotnet/api/modern/observability-datadog-aspnetcore
+
+# Components (quando detectados)
+- dotnet/api/components/application/* (MediatR presente)
+- dotnet/api/components/domain/* (domain layer presente)
+- dotnet/api/components/infrastructure/* (sempre)
+- dotnet/api/components/presentation/* (controllers presente)
+- dotnet/api/components/testing/* (testes presente)
+```
+
+#### **Stack Legacy (.NET Framework) - Carregamento Automático:**
+```yaml
+# Common (sempre aplicável)
+- dotnet/api/dotnet-api-project
+- dotnet/api/dotnet-api-style-guide
+- dotnet/api/dotnet-api-security
+- dotnet/api/dotnet-api-testing
+- dotnet/api/dotnet-api-performance
+- dotnet/api/dotnet-nuget-packages
+
+# Legacy específico
+- dotnet/api/legacy/dotnet-framework-api-project
+- dotnet/api/legacy/api-controller-webapi2
+- dotnet/api/legacy/data-dapper-webapi2
+- dotnet/api/legacy/messaging-legacy-rabbit-kafka
+- dotnet/api/legacy/observability-datadog-webapi2
+
+# Components (seletivo)
+- dotnet/api/components/infrastructure/api-repository
+- dotnet/api/components/presentation/api-controller
+- dotnet/api/components/testing/api-unit-test
+# Nota: application/* não aplicável (sem MediatR no Legacy)
+```
+
+### 🎯 Critérios de Avaliação (10 Critérios)
+Os critérios foram atualizados para refletir a estrutura Common/Modern/Legacy:
+
+1. **Estrutura/Controllers** (0-10) - `dotnet/api/components/presentation/api-controller` + stack-specific
+2. **Dados (Dapper padrão)** (0-10) - `dotnet/api/modern/data-dapper-aspnetcore` ou `legacy/data-dapper-webapi2`
+3. **MediatR e CQRS** (0-10) - `dotnet/api/components/application` (Modern only) 
+4. **Mensageria** (0-10) - `modern/messaging-masstransit` (8.x) ou `legacy/messaging-legacy-rabbit-kafka`
+5. **Segurança** (0-10) - `dotnet/api/dotnet-api-security` + stack-specific auth
+6. **Observabilidade (Datadog)** (0-10) - `modern/observability-datadog-aspnetcore` ou `legacy/observability-datadog-webapi2`
+7. **Performance** (0-10) - `dotnet/api/dotnet-api-performance` (async, cache, compressão)
+8. **Testing** (0-10) - `dotnet/api/dotnet-api-testing` + `components/testing`
+9. **NuGet e Governança** (0-10) - `dotnet/api/dotnet-nuget-packages` + versioning rules
+10. **Documentação/OpenAPI/Versionamento** (0-10) - Swagger + versioning + ProblemDetails
+
+---
+
+## 4. Padrões e Componentes de Referência
+
+### 🏗️ **Arquitetura Obrigatória**
+```
+src/
+├── ProjectName.Web.Api/           # Presentation Layer
+│   ├── Controllers/              # @api-controller
+│   ├── Commands/                 # @api-command  
+│   ├── Queries/                  # @api-query
+│   ├── Models/                   # @api-dto
+│   └── Middlewares/              # @api-middleware
+├── ProjectName.Domain/           # Domain Layer  
+│   ├── AggregatesModel/          # @api-entity
+│   ├── ValueObjects/             # @api-value-object
+│   └── Events/                   # @api-event
+├── ProjectName.Infrastructure/   # Infrastructure Layer
+│   ├── Repositories/             # @api-repository
+│   └── Data/                     # @api-database-context
+└── ProjectName.Tests/            # Testing Layer
+    ├── Unit/                     # @api-unit-test
+    │   ├── Controllers/          # Controller unit tests
+    │   ├── Commands/             # Command handler tests
+    │   ├── Queries/              # Query handler tests
+    │   ├── Domain/               # Domain model tests
+    │   └── Validators/           # Validator tests
+    ├── Integration/              # @api-integration-test
+    │   ├── Controllers/          # API endpoint tests
+    │   ├── Repositories/         # Repository integration tests
+    │   └── EndToEnd/            # Full workflow tests
+    ├── Performance/              # @api-performance-test
+    │   ├── LoadTests/           # Load testing scenarios
+    │   └── StressTests/         # Stress testing scenarios
+    └── Fixtures/                # Test data and helpers
+        ├── TestDataBuilder.cs   # Test data builders
+        ├── DatabaseFixture.cs   # Database test fixtures
+        └── WebApplicationFixture.cs # API test fixtures
+```
+
+### 🔍 **Critérios Detalhados de Validação**
+
+#### **1. Clean Architecture & Estrutura de Projeto (0-10)**
+**Avalia:** Separação de camadas, organização de pastas, dependências
+**Componentes:** @api-controller, @api-entity, @api-repository
+**Pontos-chave:**
+- ✅ Estrutura de pastas segue padrão: Presentation/Application/Domain/Infrastructure
+- ✅ Dependências apontam para dentro (Infrastructure → Domain ← Presentation)
+- ✅ Interfaces definidas no Domain, implementadas na Infrastructure
+- ✅ Controllers não acessam diretamente repositories
+- ❌ **Penalizar:** Acoplamento direto entre camadas, dependências circulares
+
+#### **2. Padrão CQRS com MediatR (0-10)** 
+**Avalia:** Separação command/query, handlers MediatR
+**Componentes:** @api-command, @api-query
+**Pontos-chave:**
+- ✅ Commands para operações de escrita (`IRequest<T>`)
+- ✅ Queries para operações de leitura (`IRequest<T>`)
+- ✅ Handlers separados implementando `IRequestHandler<,>`
+- ✅ MediatR configurado no DI container (`AddMediatR`)
+- ❌ **Penalizar:** Mistura de command/query, handlers ausentes
+
+#### **3. Componentes de Domínio (DDD) (0-10)**
+**Avalia:** Entidades, value objects, agregados, events
+**Componentes:** @api-entity, @api-value-object, @api-event
+**Pontos-chave:**
+- ✅ Entidades herdam de `AggregateRoot` ou base entity
+- ✅ Value objects são imutáveis (records ou readonly)
+- ✅ Validações de negócio nos construtores/métodos
+- ✅ Domain events para efeitos colaterais
+- ❌ **Penalizar:** Entidades anêmicas, lógica de negócio em services
+
+#### **4. Segurança da API (0-10)**
+**Avalia:** Autenticação, autorização, middlewares de segurança
+**Componentes:** @api-authentication, @api-authorization, @api-middleware
+**Pontos-chave:**
+- ✅ JWT Bearer authentication configurado
+- ✅ Policies de autorização (`[Authorize(Policy = "...")]`)
+- ✅ Security headers middleware (`UseHttpSecurityMiddleware`)
+- ✅ Rate limiting implementado
+- ✅ Validation contra injection attacks
+- ❌ **Penalizar:** Endpoints públicos sem justificativa, falta de headers de segurança
+
+#### **5. Validação e DTOs (0-10)**
+**Avalia:** FluentValidation, DTOs, sanitização
+**Componentes:** @api-validator, @api-dto, @api-request, @api-response
+**Pontos-chave:**
+- ✅ FluentValidation para commands/queries (`AbstractValidator<T>`)
+- ✅ DTOs separados para Request/Response
+- ✅ Validação async para regras de negócio (`MustAsync`)
+- ✅ Sanitização de inputs maliciosos
+- ❌ **Penalizar:** DataAnnotations apenas, falta validação async, DTOs anêmicos
+
+#### **6. Repositories e Acesso a Dados (0-10)**
+**Avalia:** Padrão repository, EF Core, consultas
+**Componentes:** @api-repository, @api-database-context
+**Pontos-chave:**
+- ✅ Repository pattern com interfaces no Domain
+- ✅ Base repository para operações comuns
+- ✅ Specific repositories para consultas de negócio
+- ✅ DbContext com configurations adequadas
+- ✅ Async/await em todas operações de dados
+- ❌ **Penalizar:** DbContext direto em controllers, consultas síncronas
+
+#### **7. Performance e Otimização (0-10)**
+**Avalia:** Async patterns, caching, consultas otimizadas
+**Componentes:** @api-cache, @api-monitoring
+**Pontos-chave:**
+- ✅ Async/await corretamente implementado
+- ✅ Caching estratégico (Redis/Memory cache)
+- ✅ Paginação em list operations
+- ✅ Projeções em queries (`Select()` statements)
+- ✅ CancellationToken usage
+- ❌ **Penalizar:** Blocking calls, falta de paginação, over-fetching
+
+#### **8. Tratamento de Erros e Middleware (0-10)**
+**Avalia:** Exception handling, logs, middleware personalizado
+**Componentes:** @api-middleware, @api-exception
+**Pontos-chave:**
+- ✅ Global exception middleware
+- ✅ ProblemDetails para responses de erro
+- ✅ Structured logging com correlation IDs
+- ✅ Custom exceptions para domain errors
+- ✅ Não exposição de stack traces em produção
+- ❌ **Penalizar:** Try/catch manual em controllers, exposição de detalhes internos
+
+#### **9. Testes Automatizados (0-10)**
+**Avalia:** Cobertura, tipos de teste, mocks
+**Componentes:** @api-unit-test, @api-integration-test, @api-performance-test
+**Pontos-chave:**
+- ✅ Unit tests para handlers, validators, domain logic
+- ✅ Integration tests para endpoints
+- ✅ Test fixtures e builders para data
+- ✅ Mocking de dependencies externas
+- ✅ Performance tests para endpoints críticos
+- ❌ **Penalizar:** Baixa cobertura (<70%), falta integration tests
+
+#### **10. Documentação e Configuração (0-10)**
+**Avalia:** Swagger, XML docs, configurações
+**Componentes:** @api-configuration
+**Pontos-chave:**
+- ✅ Swagger/OpenAPI configurado com exemplos
+- ✅ XML documentation em controllers
+- ✅ Strongly-typed configuration classes
+- ✅ Health checks implementados
+- ✅ API versioning strategy
+- ❌ **Penalizar:** Swagger básico sem examples, configurações magic strings
+
+---
+
+## 5. Restrições e Regras
+
+### 📋 **Regras Obrigatórias**
+- ✅ **Use APENAS os 10 critérios listados** - Não invente novos critérios
+- ✅ **Siga rigorosamente** os padrões dos componentes @api-* definidos
+- ✅ **Retorne formato Markdown** exato como especificado no exemplo
+- ✅ **Foque especificamente** em APIs .NET Web (ASP.NET Core 8.0+)
+- ✅ **Avalie conformidade** com Building Blocks da Localiza
+- ✅ **Considere todos os layers** da Clean Architecture
+
+### 🔍 **Tecnologias Esperadas por Stack**
+
+#### **Modern (.NET 6+)**
+- **Framework:** ASP.NET Core 8.0+
+- **Data Access:** Dapper/SqlClient (padrão), EF Core (alternativa)
+- **Patterns:** MediatR para CQRS, Clean Architecture
+- **Validation:** FluentValidation
+- **Security:** JWT Bearer, Building Block Security
+- **Messaging:** MassTransit 8.x (Kafka/RabbitMQ)
+- **Observability:** Datadog APM + auto-instrumentation
+- **Caching:** Redis/Memory Cache
+- **Testing:** xUnit, Moq, WebApplicationFactory, Testcontainers
+
+#### **Legacy (.NET Framework Web API 2)**
+- **Framework:** ASP.NET Web API 2 + OWIN
+- **Data Access:** Dapper/SqlClient (padrão)
+- **Patterns:** Service Layer direto (sem MediatR)
+- **Security:** OWIN JWT, filters/handlers
+- **Messaging:** RabbitMQ.Client, Confluent.Kafka (sem MassTransit)
+- **Observability:** Datadog.Trace manual
+- **Testing:** xUnit, Moq, OWIN TestServer
+- **Logging:** Structured logging com Localiza Building Blocks
+
+### ⚠️ **Penalizações Automáticas por Stack**
+
+#### **Modern (.NET 6+)**
+- **-3 pontos:** Violação de Clean Architecture (dependências incorretas)
+- **-2 pontos:** Mistura de Command/Query responsibilities (sem MediatR adequado)
+- **-2 pontos:** MassTransit versão 9+ (proibido por licenciamento)
+- **-2 pontos:** Repository/DbContext direto em Controllers
+- **-1 ponto:** Falta de async/await + CancellationToken
+- **-1 ponto:** Ausência de [ApiController] e ProblemDetails
+- **-1 ponto:** Sem versionamento (Asp.Versioning)
+
+#### **Legacy (.NET Framework)**
+- **-3 pontos:** Uso de MassTransit (proibido no Legacy)
+- **-2 pontos:** Dependências incorretas entre camadas
+- **-2 pontos:** Repository direto em Controllers (deveria usar Service Layer)
+- **-1 ponto:** Falta de async/await em operações I/O
+- **-1 ponto:** Ausência de validation em endpoints públicos
+- **-1 ponto:** Magic strings em configurações OWIN
+
+---
+
+## 6. Exemplo Atualizado com Novos Critérios
+
+```markdown
+# Análise de Padrões de Código API .NET - Validação Localiza
+
+## 📋 Informações do Projeto
+- **Pasta Analisada:** `<NOME_DA_PASTA>`
+- **Stack Detectado:** `<MODERN_OU_LEGACY>` (.NET 8 / .NET Framework Web API 2)
+- **Data da Análise:** `<DATA_ANALISE>`
+- **Modelo de IA:** `<MODELO_IA>`
+- **Padrões de Referência:** Localiza Building Blocks + Common/Modern/Legacy + Components
+- **Regras Aplicadas:** `<LISTA_REGRAS_CARREGADAS>`
+
+## 🎯 Resumo Executivo
+Análise completa de conformidade com os padrões de desenvolvimento de APIs .NET estabelecidos pela Localiza, avaliando 10 critérios específicos baseados nos 30+ componentes definidos e 7 guias principais.
+
+## 📊 Critérios de Validação (10 Critérios) - Estrutura Common/Modern/Legacy
+
+| Critério | Nota | Conformidade | Regras/Componentes Avaliados | Justificativa | Exemplos de Código |
+|----------|------|--------------|----------------------|---------------|-------------------|
+| **1. Estrutura/Controllers** | 8/10 | 🟢 Conforme | `dotnet/api/components/presentation/api-controller` + stack-specific | Excelente uso de [ApiController], versionamento e ProblemDetails configurados. | 1. **ASP.NET Core Pattern**: `[ApiController]` + `[Route("api/[controller]")]`<br>2. **Versioning**: `Asp.Versioning.AspNetCore` com ApiVersion<br>3. **ProblemDetails**: Responses padronizados para erros |
+| **2. Dados (Dapper padrão)** | 9/10 | 🟢 Conforme | `dotnet/api/modern/data-dapper-aspnetcore` | Implementação exemplar do Dapper com async, timeout, cancelamento e SQL parametrizado. | 1. **Dapper Async**: `QueryAsync<T>` com `CancellationToken`<br>2. **SQL Parametrizado**: `@parametros` em todas as queries<br>3. **Timeout Config**: `CommandTimeout` configurado globalmente |
+| **3. MediatR e CQRS** | 9/10 | 🟢 Conforme | `dotnet/api/components/application` (modern only) | CQRS implementado exemplarmente com Commands/Queries/Handlers separados. | 1. **Commands**: `InserirVeiculoCommand : IRequest<Guid>`<br>2. **Handlers**: `InserirVeiculoCommandHandler : IRequestHandler<,>`<br>3. **MediatR Config**: `AddMediatR()` no DI container |
+| **4. Mensageria** | 8/10 | 🟢 Conforme | `dotnet/api/modern/messaging-masstransit` | MassTransit 8.x implementado corretamente. Kafka e RabbitMQ configurados com correlação. | 1. **MassTransit 8.x**: Versão 8.0.13 (compliance com ADR DR-ENG-2023-002)<br>2. **Correlação**: CorrelationId implementado no pipeline<br>3. **DLQ Strategy**: Dead letter queues configuradas |
+| **5. Segurança** | 5/10 | 🟡 Parcial | `dotnet/api/dotnet-api-security` + modern auth | Headers de segurança configurados, mas JWT Bearer incompleto e falta rate limiting. | 1. **Security Headers**: Middleware configurado<br>2. **Pipeline Auth**: `UseAuthentication()/UseAuthorization()`<br>3. **Falta JWT**: Configuração JwtBearer incompleta |
+| **6. Observabilidade (Datadog)** | 6/10 | 🟡 Parcial | `dotnet/api/modern/observability-datadog-aspnetcore` | Estrutura para observabilidade presente mas Datadog APM não está configurado. | 1. **Correlation ID**: X-Correlation-ID implementado<br>2. **Structured Logging**: Conforme ADR DR-ARQ-2024-004<br>3. **Falta Datadog**: Datadog.Trace não configurado |
+| **7. Performance** | 7/10 | 🟢 Conforme | `dotnet/api/dotnet-api-performance` | Async patterns, cache Redis implementados. Falta compressão e algumas otimizações. | 1. **Async Complete**: `async/await` + `CancellationToken`<br>2. **Redis Cache**: StackExchange.Redis configurado<br>3. **Falta Compression**: Response compression não ativada |
+| **8. Testing** | 4/10 | 🔴 Não Conforme | `dotnet/api/dotnet-api-testing` + components/testing | Estrutura básica criada mas baixa cobertura e ausência de integration tests. | 1. **Unit Tests**: xUnit + Moq configurados<br>2. **Low Coverage**: <50% cobertura<br>3. **No Integration**: WebApplicationFactory não implementado |
+| **9. NuGet e Governança** | 8/10 | 🟢 Conforme | `dotnet/api/dotnet-nuget-packages` | Pacotes .NET padrão utilizados. Versioning adequado exceto MassTransit. | 1. **Core Packages**: Microsoft.Extensions.* packages atualizados<br>2. **Security Packages**: Microsoft.AspNetCore.* atualizados<br>3. **MassTransit OK**: Versão 8.x conforme governance |
+| **10. Documentação/OpenAPI** | 8/10 | 🟢 Conforme | Swagger + ProblemDetails + Health Checks | Swagger bem documentado com OpenAPI 3.0, health checks implementados. | 1. **OpenAPI Complete**: Schemas, examples, responses<br>2. **Health Checks**: `/health` com dependencies<br>3. **XML Documentation**: Controllers documentados |
+
+## 📈 Resumo de Conformidade
+
+### 🟢 **Critérios Conformes (6/10)**
+- **Estrutura/Controllers**: 8/10
+- **Dados (Dapper padrão)**: 9/10  
+- **MediatR e CQRS**: 9/10
+- **Mensageria**: 8/10
+- **Performance**: 7/10
+- **NuGet e Governança**: 8/10
+- **Documentação/OpenAPI**: 8/10
+
+### 🟡 **Critérios Parcialmente Conformes (2/10)**
+- **Segurança**: 5/10
+- **Observabilidade (Datadog)**: 6/10
+
+### 🔴 **Critérios Não Conformes (1/10)**
+- **Testing**: 4/10
+
+### 📊 **Nota Geral: 7.5/10**
+**Classificação:** ✅ **APROVADO COM RESSALVAS**
+**Stack:** 🔧 **MODERN (.NET 8 + ASP.NET Core)**
+**Cálculo:** (8+9+9+8+5+6+7+4+8+8)/10 = 7.5
+
+## 🚨 Problemas Críticos Identificados (por Stack Modern)
+
+### 🔴 **Alta Prioridade**
+1. **Cobertura de Testes Insuficiente** - Falta WebApplicationFactory e integration tests conforme `dotnet/api/dotnet-api-testing`
+2. **Datadog APM Ausente** - Configuração `Datadog.Trace` não implementada conforme `dotnet/api/modern/observability-datadog-aspnetcore`
+3. **JWT Bearer Incompleto** - Configuração JwtBearer não funcional conforme `dotnet/api/dotnet-api-security`
+4. **Conformidade ADRs** - Verificar aderência aos Architecture Decision Records
+
+### 🟡 **Média Prioridade**  
+4. **Response Compression Ausente** - Otimização performance não ativada conforme `dotnet/api/dotnet-api-performance`
+5. **Rate Limiting Faltando** - Proteção contra abuso não implementada
+6. **Paginação Inconsistente** - Algumas queries sem limitação de resultados
+
+## ✅ **Recomendações de Conformidade**
+
+### 🎯 **Ações Imediatas (30 dias)**
+1. **Implementar Integration Tests** - Seguir `dotnet/api/components/testing/api-unit-test` com WebApplicationFactory
+2. **Configurar Datadog APM** - Usar `dotnet/api/modern/observability-datadog-aspnetcore` 
+3. **Completar JWT Bearer** - Implementar conforme `dotnet/api/dotnet-api-security`
+4. **Revisar ADRs** - Validar conformidade com ADRs de mensageria e logging
+
+### 🔧 **Melhorias de Médio Prazo (60 dias)**
+4. **Ativar Response Compression** - Configurar middleware conforme `dotnet/api/dotnet-api-performance`
+5. **Implementar Rate Limiting** - ASP.NET Core built-in rate limiting
+6. **Padronizar Paginação** - Implementar em todos os list endpoints
+
+### 📚 **Otimizações de Longo Prazo (90 dias)**
+7. **Testcontainers** - Para integration tests com dependencies reais
+8. **API Versioning Strategy** - Definir estratégia long-term
+9. **Domain Events** - Implementar `dotnet/api/components/domain/api-entity` com events
+
+## 🏆 **Componentes Bem Implementados (Modern Stack)**
+- ✅ **MediatR + CQRS** - Implementação exemplar conforme `dotnet/api/components/application`
+- ✅ **Dapper Modern** - Async + timeout + cancellation conforme `modern/data-dapper-aspnetcore`  
+- ✅ **MassTransit 8.x** - Compliance com licensing conforme `modern/messaging-masstransit`
+- ✅ **Building Blocks** - Uso adequado dos packages conforme `dotnet/api/dotnet-nuget-packages`
+
+**Status Final:** 🟢 **PROJETO MODERN APROVADO COM PLANO DE MELHORIA DEFINIDO**
+```
+
+---

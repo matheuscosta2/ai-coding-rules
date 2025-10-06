@@ -1,0 +1,20 @@
+---
+description: Projeto de API .NET 6+ - padrões Modern (ASP.NET Core, MediatR, Dapper, MassTransit 8.x, Datadog)
+globs: **/*.{cs,csproj,json}
+rules: @dotnet-api-style-guide,@dotnet-api-security,@dotnet-api-testing,@dotnet-api-performance,@dotnet-nuget-packages
+---
+
+# .NET 6+ API Project (Modern)
+
+Aplicável a projetos ASP.NET Core (.NET 6+):
+- Controllers/Minimal API, Middlewares, ProblemDetails
+- MediatR (Commands/Queries), FluentValidation
+- Dapper/SqlClient como padrão de dados
+- Mensageria com MassTransit 8.x (Rabbit/Kafka) quando necessário
+- Observabilidade com Datadog (logs/traces/métricas)
+
+Referências:
+- Controllers: `modern/api-controller-aspnetcore.mdc`
+- Dados: `modern/data-dapper-aspnetcore.mdc`
+- Mensageria: `modern/messaging-masstransit.mdc`
+- Observabilidade: `modern/observability-datadog-aspnetcore.mdc`

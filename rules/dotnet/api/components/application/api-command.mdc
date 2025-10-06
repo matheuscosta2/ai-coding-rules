@@ -1,0 +1,405 @@
+---
+description: Guidelines for implementing CQRS Commands and Command Handlers for state-changing operations
+globs: **/*.cs
+---
+
+# Command & CommandHandler Component Guidelines
+
+The `Command` and `CommandHandler` components implement the CQRS pattern for state-changing operations with proper validation, business logic, and error handling.
+
+## Command Definition
+
+Commands represent requests to change application state and should be immutable records:
+
+```csharp
+public record CriarVeiculoCommand(
+    string Placa,
+    string Modelo,
+    int Ano,
+    decimal Valor,
+    Guid? ProprietarioId = null
+) : IRequest<VeiculoResponse>;
+
+public record AtualizarVeiculoCommand(
+    Guid Id,
+    string Modelo,
+    int Ano,
+    decimal Valor
+) : IRequest<VeiculoResponse>;
+
+public record RemoverVeiculoCommand(
+    Guid Id
+) : IRequest;
+```
+
+## Command Handler Implementation
+
+Command handlers contain the business logic and orchestrate domain operations:
+
+```csharp
+public class CriarVeiculoCommandHandler : IRequestHandler<CriarVeiculoCommand, VeiculoResponse>
+{
+    private readonly IVeiculoRepository _veiculoRepository;
+    private readonly IValidator<CriarVeiculoCommand> _validator;
+    private readonly IMapper _mapper;
+    private readonly ILogger<CriarVeiculoCommandHandler> _logger;
+    private readonly IPublisher _publisher;
+
+    public CriarVeiculoCommandHandler(
+        IVeiculoRepository veiculoRepository,
+        IValidator<CriarVeiculoCommand> validator,
+        IMapper mapper,
+        ILogger<CriarVeiculoCommandHandler> logger,
+        IPublisher publisher)
+    {
+        _veiculoRepository = veiculoRepository ?? throw new ArgumentNullException(nameof(veiculoRepository));
+        _validator = validator ?? throw new ArgumentNullException(nameof(validator));
+        _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _publisher = publisher ?? throw new ArgumentNullException(nameof(publisher));
+    }
+
+    public async Task<VeiculoResponse> Handle(
+        CriarVeiculoCommand request, 
+        CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("Processando comando para criar veículo com placa {Placa}", request.Placa);
+
+        // 1. Validate command
+        await _validator.ValidateAndThrowAsync(request, cancellationToken);
+
+        // 2. Check business rules
+        await ValidarRegrasNegocio(request, cancellationToken);
+
+        // 3. Create domain entity
+        var veiculo = new Veiculo(
+            placa: request.Placa,
+            modelo: request.Modelo,
+            ano: request.Ano,
+            valor: request.Valor,
+            proprietarioId: request.ProprietarioId);
+
+        // 4. Persist entity
+        var veiculoSalvo = await _veiculoRepository.AdicionarAsync(veiculo, cancellationToken);
+
+        // 5. Publish domain events
+        await PublicarEventosDominio(veiculoSalvo, cancellationToken);
+
+        // 6. Return response
+        var response = _mapper.Map<VeiculoResponse>(veiculoSalvo);
+        
+        _logger.LogInformation("Veículo criado com sucesso. ID: {Id}", response.Id);
+        
+        return response;
+    }
+
+    private async Task ValidarRegrasNegocio(CriarVeiculoCommand request, CancellationToken cancellationToken)
+    {
+        // Business rule: Check if plate already exists
+        var placaExiste = await _veiculoRepository.ExistePlacaAsync(request.Placa, cancellationToken);
+        if (placaExiste)
+        {
+            throw new BusinessException($"Já existe um veículo com a placa {request.Placa}");
+        }
+
+        // Business rule: Validate year
+        if (request.Ano < 1900 || request.Ano > DateTime.Now.Year + 1)
+        {
+            throw new BusinessException($"Ano inválido: {request.Ano}");
+        }
+    }
+
+    private async Task PublicarEventosDominio(Veiculo veiculo, CancellationToken cancellationToken)
+    {
+        foreach (var evento in veiculo.EventosDominio)
+        {
+            await _publisher.Publish(evento, cancellationToken);
+        }
+        
+        veiculo.LimparEventosDominio();
+    }
+}
+```
+
+## Command with Complex Business Logic
+
+For more complex scenarios with multiple entities and business rules:
+
+```csharp
+public record TransferirVeiculoCommand(
+    Guid VeiculoId,
+    Guid NovoProprietarioId,
+    decimal PrecoTransferencia,
+    string? Observacoes
+) : IRequest<TransferenciaResponse>;
+
+public class TransferirVeiculoCommandHandler : IRequestHandler<TransferirVeiculoCommand, TransferenciaResponse>
+{
+    private readonly IVeiculoRepository _veiculoRepository;
+    private readonly IProprietarioRepository _proprietarioRepository;
+    private readonly ITransferenciaRepository _transferenciaRepository;
+    private readonly INotificationService _notificationService;
+    private readonly IValidator<TransferirVeiculoCommand> _validator;
+    private readonly IUnitOfWork _unitOfWork;
+    private readonly ILogger<TransferirVeiculoCommandHandler> _logger;
+
+    public async Task<TransferenciaResponse> Handle(
+        TransferirVeiculoCommand request, 
+        CancellationToken cancellationToken)
+    {
+        using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        
+        try
+        {
+            // 1. Validate command
+            await _validator.ValidateAndThrowAsync(request, cancellationToken);
+
+            // 2. Load aggregates
+            var veiculo = await _veiculoRepository.ObterPorIdAsync(request.VeiculoId, cancellationToken)
+                ?? throw new NotFoundException($"Veículo {request.VeiculoId} não encontrado");
+
+            var novoProprietario = await _proprietarioRepository.ObterPorIdAsync(request.NovoProprietarioId, cancellationToken)
+                ?? throw new NotFoundException($"Proprietário {request.NovoProprietarioId} não encontrado");
+
+            // 3. Execute business operation
+            var transferencia = veiculo.TransferirPropriedade(
+                novoProprietario, 
+                request.PrecoTransferencia, 
+                request.Observacoes);
+
+            // 4. Persist changes
+            await _veiculoRepository.AtualizarAsync(veiculo, cancellationToken);
+            await _transferenciaRepository.AdicionarAsync(transferencia, cancellationToken);
+
+            // 5. Commit transaction
+            await transaction.CommitAsync(cancellationToken);
+
+            // 6. Send notifications (outside transaction)
+            await _notificationService.NotificarTransferencia(transferencia, cancellationToken);
+
+            return _mapper.Map<TransferenciaResponse>(transferencia);
+        }
+        catch
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
+        }
+    }
+}
+```
+
+## Command Validation
+
+Use FluentValidation for comprehensive input validation:
+
+```csharp
+public class CriarVeiculoCommandValidator : AbstractValidator<CriarVeiculoCommand>
+{
+    private readonly IVeiculoRepository _repository;
+
+    public CriarVeiculoCommandValidator(IVeiculoRepository repository)
+    {
+        _repository = repository;
+
+        RuleFor(x => x.Placa)
+            .NotEmpty()
+            .WithMessage("Placa é obrigatória")
+            .Matches(@"^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$")
+            .WithMessage("Formato de placa inválido")
+            .MustAsync(PlacaDeveSerUnica)
+            .WithMessage("Placa já existe no sistema");
+
+        RuleFor(x => x.Modelo)
+            .NotEmpty()
+            .WithMessage("Modelo é obrigatório")
+            .Length(2, 100)
+            .WithMessage("Modelo deve ter entre 2 e 100 caracteres");
+
+        RuleFor(x => x.Ano)
+            .InclusiveBetween(1900, DateTime.Now.Year + 1)
+            .WithMessage("Ano deve estar entre 1900 e o próximo ano");
+
+        RuleFor(x => x.Valor)
+            .GreaterThan(0)
+            .WithMessage("Valor deve ser maior que zero")
+            .LessThanOrEqualTo(1_000_000)
+            .WithMessage("Valor deve ser menor ou igual a R$ 1.000.000");
+
+        When(x => x.ProprietarioId.HasValue, () => {
+            RuleFor(x => x.ProprietarioId.Value)
+                .NotEqual(Guid.Empty)
+                .WithMessage("ID do proprietário inválido");
+        });
+    }
+
+    private async Task<bool> PlacaDeveSerUnica(string placa, CancellationToken cancellationToken)
+    {
+        return !await _repository.ExistePlacaAsync(placa, cancellationToken);
+    }
+}
+```
+
+## Command Properties
+
+| Property | Type | Purpose | Required |
+|----------|------|---------|----------|
+| **Data Fields** | Primitive types, Value Objects | Command payload with business data | Yes |
+| **IRequest<T>** | MediatR interface | Defines return type for the command | Yes |
+| **Validation** | FluentValidation | Input validation rules | Recommended |
+| **Security Context** | User ID, Roles | Authorization context when needed | When applicable |
+
+## Command Handler Responsibilities
+
+| Responsibility | Description | Implementation |
+|----------------|-------------|----------------|
+| **Validation** | Validate input and business rules | FluentValidation + custom validation |
+| **Business Logic** | Execute domain operations | Call domain methods on aggregates |
+| **Persistence** | Save changes to database | Repository pattern with Unit of Work |
+| **Event Publishing** | Publish domain events | MediatR IPublisher |
+| **Transaction Management** | Ensure data consistency | Unit of Work pattern |
+| **Logging** | Audit trail and diagnostics | Structured logging with correlation IDs |
+
+## Error Handling Patterns
+
+```csharp
+public async Task<VeiculoResponse> Handle(CriarVeiculoCommand request, CancellationToken cancellationToken)
+{
+    try
+    {
+        // Command execution logic
+        return response;
+    }
+    catch (ValidationException)
+    {
+        // Re-throw validation exceptions (handled by API layer)
+        throw;
+    }
+    catch (BusinessException)
+    {
+        // Re-throw business exceptions (handled by API layer)
+        throw;
+    }
+    catch (Exception ex)
+    {
+        _logger.LogError(ex, "Erro inesperado ao processar comando {CommandType}", typeof(CriarVeiculoCommand).Name);
+        throw new ApplicationException("Erro interno ao processar comando", ex);
+    }
+}
+```
+
+## Command Dependencies
+
+### Required Dependencies
+```csharp
+// Domain repositories for data access
+private readonly IEntityRepository _repository;
+
+// Validation
+private readonly IValidator<TCommand> _validator;
+
+// Mapping
+private readonly IMapper _mapper;
+
+// Logging
+private readonly ILogger<TCommandHandler> _logger;
+```
+
+### Optional Dependencies
+```csharp
+// Event publishing
+private readonly IPublisher _publisher;
+
+// Transaction management
+private readonly IUnitOfWork _unitOfWork;
+
+// External services
+private readonly INotificationService _notificationService;
+private readonly IExternalApiService _externalApiService;
+
+// Caching
+private readonly ICacheService _cacheService;
+```
+
+## Performance Considerations
+
+### Async Operations
+```csharp
+// ✅ CORRECT: Use async/await for I/O operations
+public async Task<VeiculoResponse> Handle(CriarVeiculoCommand request, CancellationToken cancellationToken)
+{
+    var veiculo = await _repository.AdicionarAsync(entity, cancellationToken);
+    return _mapper.Map<VeiculoResponse>(veiculo);
+}
+
+// ❌ INCORRECT: Blocking async operations
+public VeiculoResponse Handle(CriarVeiculoCommand request, CancellationToken cancellationToken)
+{
+    var veiculo = _repository.AdicionarAsync(entity, cancellationToken).Result;
+    return _mapper.Map<VeiculoResponse>(veiculo);
+}
+```
+
+### Cancellation Token Support
+```csharp
+public async Task<TResponse> Handle(TCommand request, CancellationToken cancellationToken)
+{
+    // Pass cancellation token to all async operations
+    await _validator.ValidateAndThrowAsync(request, cancellationToken);
+    var entity = await _repository.ObterPorIdAsync(id, cancellationToken);
+    await _repository.AtualizarAsync(entity, cancellationToken);
+    
+    return response;
+}
+```
+
+## Testing Commands
+
+### Unit Testing Command Handlers
+```csharp
+public class CriarVeiculoCommandHandlerTests
+{
+    private readonly Mock<IVeiculoRepository> _mockRepository;
+    private readonly Mock<IValidator<CriarVeiculoCommand>> _mockValidator;
+    private readonly Mock<IMapper> _mockMapper;
+    private readonly CriarVeiculoCommandHandler _handler;
+
+    [Fact]
+    public async Task Handle_ComComandoValido_DeveCriarVeiculo()
+    {
+        // Arrange
+        var command = new CriarVeiculoCommand("ABC1234", "Toyota Corolla", 2023, 50000);
+        var veiculo = new Veiculo(command.Placa, command.Modelo, command.Ano, command.Valor);
+        var response = new VeiculoResponse(veiculo.Id, veiculo.Placa, veiculo.Modelo);
+
+        _mockValidator.Setup(v => v.ValidateAndThrowAsync(command, It.IsAny<CancellationToken>()))
+                     .Returns(Task.CompletedTask);
+        _mockRepository.Setup(r => r.AdicionarAsync(It.IsAny<Veiculo>(), It.IsAny<CancellationToken>()))
+                      .ReturnsAsync(veiculo);
+        _mockMapper.Setup(m => m.Map<VeiculoResponse>(veiculo))
+                   .Returns(response);
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(command.Placa, result.Placa);
+        _mockRepository.Verify(r => r.AdicionarAsync(It.IsAny<Veiculo>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+}
+```
+
+## Best Practices
+
+1. **Use immutable records**: Commands should be immutable
+2. **Single responsibility**: One command per business operation
+3. **Validate everything**: Use FluentValidation for comprehensive validation
+4. **Handle exceptions**: Implement proper error handling and logging
+5. **Use transactions**: Ensure data consistency with Unit of Work
+6. **Publish events**: Notify other parts of the system about state changes
+7. **Test thoroughly**: Unit test command handlers with proper mocking
+8. **Log operations**: Include correlation IDs and structured logging
+9. **Support cancellation**: Use CancellationToken throughout
+10. **Follow naming conventions**: Use verb-noun pattern (CriarVeiculo, AtualizarVeiculo)
+
+This component ensures consistent, reliable, and maintainable command handling following CQRS principles and Clean Architecture patterns.

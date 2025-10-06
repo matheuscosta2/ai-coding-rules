@@ -1,0 +1,252 @@
+---
+description: Complete reference guide for .NET Web API Building Blocks with all available components, their purpose, and implementation guidelines following Clean Architecture principles.
+globs: **/*.{cs,csproj,json}
+rules: @dotnet-api-project,@dotnet-api-style-guide,@dotnet-api-security,@dotnet-api-testing,@dotnet-api-performance,@dotnet-nuget-packages,@api-controller,@api-command,@api-query,@api-entity,@api-repository,@api-service,@api-dto,@api-validator,@api-middleware,@api-configuration,@api-exception,@api-event,@api-value-object,@api-specification,@api-mapper,@api-response,@api-request,@api-health-check,@api-filter,@api-authentication,@api-authorization,@api-cache,@api-logging,@api-monitoring,@api-database-context,@api-migration,@api-seed-data,@api-unit-test,@api-integration-test,@api-performance-test,@api-security-test
+rules_dependencies: dotnet-api-project,dotnet-api-style-guide,dotnet-api-security,dotnet-api-testing,dotnet-api-performance,dotnet-nuget-packages
+---
+
+# .NET Web API Building Blocks: Complete Components Reference
+
+This comprehensive guide provides all building blocks needed to develop robust, scalable .NET Web APIs following Clean Architecture, CQRS, and Domain-Driven Design principles.
+
+## 🚀 Quick Start
+
+### Prerequisites
+- .NET 8.0 SDK
+- Visual Studio 2022 or VS Code
+- SQL Server or PostgreSQL
+- Redis (optional, for caching)
+
+### Setup Process
+1. **Create project structure** following Clean Architecture
+2. **Install NuGet packages** (Building Blocks, MediatR, EF Core)
+3. **Configure services** in Program.cs
+4. **Implement components** using the guidelines below
+5. **Load specific component rules** as needed during development
+
+### Essential Package Installation
+
+```xml
+<!-- Core Framework -->
+<PackageReference Include="Microsoft.AspNetCore.App" />
+<PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.0" />
+
+<!-- Localiza Building Blocks -->
+<PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.0" />
+<PackageReference Include="Serilog.AspNetCore" Version="8.0.0" />
+<PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.0" />
+<PackageReference Include="Microsoft.AspNetCore.DataProtection" Version="8.0.0" />
+
+<!-- Architecture Patterns -->
+<PackageReference Include="MediatR" Version="12.4.1" />
+<PackageReference Include="AutoMapper.Extensions.Microsoft.DependencyInjection" Version="13.0.1" />
+<PackageReference Include="FluentValidation.AspNetCore" Version="11.3.0" />
+```
+
+## 📋 Complete Components Catalog
+
+### 🎯 **Presentation Layer Components**
+
+| Component | Purpose | Rule Reference | Complexity | Priority |
+|-----------|---------|----------------|------------|----------|
+| **ApiController** | REST API controllers with CRUD operations and HTTP semantics | @api-controller | ⭐⭐ | 🔥 High |
+| **ApiRequest** | Request DTOs with validation and model binding | @api-request | ⭐ | 🔥 High |
+| **ApiResponse** | Response DTOs with consistent data contracts | @api-response | ⭐ | 🔥 High |
+| **ApiDto** | Complete DTO implementation patterns and mapping | @api-dto | ⭐⭐ | 🔥 High |
+| **ApiFilter** | Action filters for cross-cutting concerns | @api-filter | ⭐⭐ | 🔶 Medium |
+| **ApiMiddleware** | Custom middleware for request/response processing | @api-middleware | ⭐⭐⭐ | 🔶 Medium |
+
+### 🏗️ **Application Layer Components**
+
+| Component | Purpose | Rule Reference | Complexity | Priority |
+|-----------|---------|----------------|------------|----------|
+| **Command** | CQRS commands for state-changing operations (Modern) | @api-command | ⭐⭐ | 🔥 High |
+| **Query** | CQRS queries for data retrieval operations (Modern) | @api-query | ⭐⭐ | 🔥 High |
+| **CommandHandler** | MediatR handlers for processing commands (Modern only) | @api-command | ⭐⭐⭐ | 🔥 High |
+| **QueryHandler** | MediatR handlers for processing queries (Modern only) | @api-query | ⭐⭐ | 🔥 High |
+| **Validator** | FluentValidation for comprehensive input validation | @api-validator | ⭐⭐ | 🔥 High |
+| **Mapper** | AutoMapper profiles for object-to-object mapping | @api-mapper | ⭐ | 🔥 High |
+| **ApplicationService** | Orchestration services for complex workflows | @api-service | ⭐⭐⭐ | 🔶 Medium |
+| **Specification** | Query specification pattern for complex filtering | @api-specification | ⭐⭐⭐ | 🔶 Medium |
+
+### 🎯 **Domain Layer Components**
+
+| Component | Purpose | Rule Reference | Complexity | Priority |
+|-----------|---------|----------------|------------|----------|
+| **Entity** | Domain entities with business rules and validation | @api-entity | ⭐⭐⭐ | 🔥 High |
+| **ValueObject** | Immutable value objects for complex data types | @api-value-object | ⭐⭐ | 🔥 High |
+| **DomainEvent** | Events representing business occurrences | @api-event | ⭐⭐ | 🔶 Medium |
+| **DomainException** | Custom exceptions for domain-specific errors | @api-exception | ⭐ | 🔥 High |
+| **DomainService** | Business logic that doesn't belong to entities | @api-service | ⭐⭐⭐ | 🔶 Medium |
+| **AggregateRoot** | Root entities for consistency boundaries | @api-entity | ⭐⭐⭐ | 🔥 High |
+
+### 🔧 **Infrastructure Layer Components**
+
+| Component | Purpose | Rule Reference | Complexity | Priority |
+|-----------|---------|----------------|------------|----------|
+| **Repository** | Data access implementing domain interfaces (Dapper como padrão) | @api-repository | ⭐⭐⭐ | 🔥 High |
+| **DatabaseContext** | Entity Framework DbContext (Alternativa Modern) | @api-database-context | ⭐⭐ | 🔶 Medium |
+| **Migration** | Database schema change scripts | @api-migration | ⭐⭐ | 🔶 Medium |
+| **SeedData** | Database seeding for initial and test data | @api-seed-data | ⭐⭐ | 🔶 Medium |
+| **ExternalService** | HTTP clients and external integrations | @api-service | ⭐⭐ | 🔶 Medium |
+| **CacheService** | Caching implementation for performance | @api-cache | ⭐⭐ | 🔶 Medium |
+| **Configuration** | Strongly-typed configuration management | @api-configuration | ⭐⭐ | 🔥 High |
+
+### 🛡️ **Security & Cross-Cutting Components**
+
+| Component | Purpose | Rule Reference | Complexity | Priority |
+|-----------|---------|----------------|------------|----------|
+| **Authentication** | JWT authentication configuration and services | @api-authentication | ⭐⭐⭐ | 🔥 High |
+| **Authorization** | Role-based and policy-based authorization | @api-authorization | ⭐⭐⭐ | 🔥 High |
+| **SecurityMiddleware** | Security headers and request validation | @api-middleware | ⭐⭐ | 🔥 High |
+| **AuditLogger** | Security event logging and monitoring | @api-logging | ⭐⭐ | 🔶 Medium |
+| **RateLimiting** | Request throttling and abuse protection | @api-middleware | ⭐⭐⭐ | 🔶 Medium |
+
+### 📊 **Monitoring & Health Components**
+
+| Component | Purpose | Rule Reference | Complexity | Priority |
+|-----------|---------|----------------|------------|----------|
+| **HealthCheck** | Application health monitoring endpoints | @api-health-check | ⭐⭐ | 🔶 Medium |
+| **MetricsCollector** | Performance metrics collection and reporting | @api-monitoring | ⭐⭐⭐ | 🔶 Medium |
+| **StructuredLogger** | Centralized logging with correlation IDs | @api-logging | ⭐⭐ | 🔥 High |
+| **ErrorHandler** | Global exception handling and error responses | @api-exception | ⭐⭐ | 🔥 High |
+| **PerformanceTracker** | Request timing and performance monitoring | @api-monitoring | ⭐⭐ | 🔹 Low |
+
+### 🧪 **Testing Components**
+
+| Component | Purpose | Rule Reference | Complexity | Priority |
+|-----------|---------|----------------|------------|----------|
+| **UnitTest** | Unit tests for individual components | @api-unit-test | ⭐⭐ | 🔥 High |
+| **IntegrationTest** | End-to-end API integration tests | @api-integration-test | ⭐⭐⭐ | 🔥 High |
+| **PerformanceTest** | Load and stress testing scenarios | @api-performance-test | ⭐⭐⭐ | 🔶 Medium |
+| **SecurityTest** | Security vulnerability testing | @api-security-test | ⭐⭐⭐ | 🔶 Medium |
+| **TestFixture** | Shared test data and setup utilities | @api-unit-test | ⭐⭐ | 🔥 High |
+| **MockRepository** | Mock implementations for testing | @api-unit-test | ⭐⭐ | 🔥 High |
+
+## 🏗️ Implementation Order Recommendation
+
+### Phase 1: Foundation (Week 1-2)
+1. **ApiEntity** - Start with domain models
+2. **ApiRepository** - Implement data access
+3. **ApiConfiguration** - Set up configurations
+4. **ApiException** - Define error handling
+5. **ApiValidator** - Add input validation
+
+### Phase 2: Core Operations (Week 3-4)
+6. **ApiCommand** - Implement state-changing operations
+7. **ApiQuery** - Add data retrieval operations
+8. **ApiController** - Create API endpoints
+9. **ApiDto** - Define data contracts
+10. **ApiMapper** - Set up object mapping
+
+### Phase 3: Enhancement (Week 5-6)
+11. **ApiMiddleware** - Add cross-cutting concerns
+12. **ApiAuthentication** - Implement security
+13. **ApiAuthorization** - Add access control
+14. **ApiLogging** - Enhance monitoring
+15. **ApiHealthCheck** - Add health monitoring
+
+### Phase 4: Testing & Quality (Week 7-8)
+16. **ApiUnitTest** - Create comprehensive tests
+17. **ApiIntegrationTest** - Add end-to-end tests
+18. **ApiPerformanceTest** - Performance validation
+19. **ApiSecurityTest** - Security validation
+
+## 🎨 Component Usage Patterns
+
+### Basic CRUD API Pattern
+```csharp
+// 1. Load core rules
+// @api-entity @api-repository @api-command @api-query @api-controller
+
+// 2. Implement in order
+public class Veiculo : AggregateRoot          // Domain Entity
+public interface IVeiculoRepository           // Repository Interface  
+public class VeiculoRepository                // Repository Implementation
+public record CriarVeiculoCommand             // Command
+public class CriarVeiculoCommandHandler       // Command Handler
+public record ObterVeiculoQuery               // Query
+public class ObterVeiculoQueryHandler         // Query Handler
+public class VeiculoController                // API Controller
+```
+
+### Advanced API with Security Pattern
+```csharp
+// 1. Load security rules
+// @api-authentication @api-authorization @api-security-test
+
+// 2. Implement security layers
+[Authorize(Policy = "AdminOnly")]             // Authorization
+public class SecureController                 // Secured Controller
+public class JwtAuthenticationService         // Authentication Service
+public class SecurityTest                     // Security Testing
+```
+
+### Monitoring and Observability Pattern
+```csharp
+// 1. Load monitoring rules
+// @api-logging @api-monitoring @api-health-check
+
+// 2. Implement observability
+public class RequestLoggingMiddleware         // Request Logging
+public class PerformanceMonitoringService    // Performance Tracking
+public class ApplicationHealthCheck          // Health Monitoring
+```
+
+## 📚 Rule Loading Strategy
+
+### Development Workflow
+1. **Start with architecture rules**: Load @api-entity, @api-repository first
+2. **Add functionality rules**: Load @api-command, @api-query for specific features
+3. **Enhance with quality rules**: Load @api-validator, @api-unit-test as you implement
+4. **Secure with protection rules**: Load @api-authentication, @api-authorization
+5. **Monitor with observability rules**: Load @api-logging, @api-monitoring
+
+### AI Context Optimization
+- **Load 3-5 related rules maximum** per development session
+- **Focus on current layer** (presentation, application, domain, infrastructure)
+- **Progressive enhancement** - start simple, add complexity gradually
+- **Rule dependencies** - some rules reference others (check dependencies section)
+
+## 🔗 Component Dependencies
+
+### Core Dependencies (Required for all)
+- Clean Architecture principles
+- SOLID design principles  
+- Async/await patterns
+- Dependency injection
+
+### Layer-Specific Dependencies
+- **Presentation**: ASP.NET Core, HTTP knowledge, REST conventions
+- **Application**: MediatR, CQRS patterns, FluentValidation
+- **Domain**: DDD principles, business logic patterns
+- **Infrastructure**: Entity Framework, external service knowledge
+
+## 🎯 Success Metrics
+
+### Quality Indicators
+- **Test Coverage**: >80% for business logic
+- **Performance**: <200ms response time for 95% of requests
+- **Security**: Zero critical vulnerabilities
+- **Maintainability**: Low cyclomatic complexity (<10)
+
+### Architecture Compliance
+- **Dependency Direction**: All dependencies point inward
+- **Separation of Concerns**: Each component has single responsibility
+- **Interface Segregation**: Small, focused interfaces
+- **Testability**: All components are unit testable
+
+## 🚀 Getting Started Checklist
+
+- [ ] Install required NuGet packages
+- [ ] Set up Clean Architecture project structure
+- [ ] Configure dependency injection container
+- [ ] Implement basic entity and repository
+- [ ] Create first command and query
+- [ ] Add API controller with endpoints
+- [ ] Set up validation and error handling
+- [ ] Add unit and integration tests
+- [ ] Configure authentication and authorization
+- [ ] Set up logging and monitoring
+
+This comprehensive component system ensures consistent, maintainable, and scalable .NET Web API development following enterprise-grade patterns and practices specific to Localiza's development standards.

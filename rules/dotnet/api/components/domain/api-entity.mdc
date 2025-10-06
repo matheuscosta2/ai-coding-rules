@@ -1,0 +1,652 @@
+---
+description: Guidelines for implementing Domain Entities following DDD principles with rich business logic and proper encapsulation
+globs: **/*.cs
+---
+
+# Entity Component Guidelines
+
+The `Entity` component represents domain entities with business rules, validation, and rich behavior following Domain-Driven Design principles.
+
+## Basic Entity Implementation
+
+```csharp
+public class Veiculo : AggregateRoot
+{
+    // Private backing fields
+    private readonly List<Manutencao> _manutencoes = new();
+    private readonly List<IDomainEvent> _domainEvents = new();
+
+    // Public properties with private setters
+    public Guid Id { get; private set; }
+    public Placa Placa { get; private set; }
+    public string Modelo { get; private set; }
+    public int Ano { get; private set; }
+    public decimal Valor { get; private set; }
+    public Guid? ProprietarioId { get; private set; }
+    public DateTime DataCriacao { get; private set; }
+    public DateTime? DataAlteracao { get; private set; }
+    public bool Ativo { get; private set; }
+
+    // Read-only collections
+    public IReadOnlyCollection<Manutencao> Manutencoes => _manutencoes.AsReadOnly();
+    public IReadOnlyCollection<IDomainEvent> DomainEvents => _domainEvents.AsReadOnly();
+
+    // Private parameterless constructor for EF Core
+    private Veiculo() { }
+
+    // Public constructor with validation
+    public Veiculo(string placa, string modelo, int ano, decimal valor, Guid? proprietarioId = null)
+    {
+        Id = Guid.NewGuid();
+        Placa = new Placa(placa); // Value object validation
+        SetModelo(modelo);
+        SetAno(ano);
+        SetValor(valor);
+        ProprietarioId = proprietarioId;
+        DataCriacao = DateTime.UtcNow;
+        Ativo = true;
+
+        // Raise domain event
+        AddDomainEvent(new VeiculoCriadoEvent(Id, placa, modelo, ano, valor));
+    }
+
+    // Business methods
+    public void AlterarModelo(string novoModelo)
+    {
+        if (string.IsNullOrWhiteSpace(novoModelo))
+            throw new DomainException("Modelo não pode ser vazio");
+
+        if (novoModelo.Length > 100)
+            throw new DomainException("Modelo não pode ter mais de 100 caracteres");
+
+        if (Modelo == novoModelo)
+            return; // No change needed
+
+        var modeloAnterior = Modelo;
+        Modelo = novoModelo;
+        DataAlteracao = DateTime.UtcNow;
+
+        AddDomainEvent(new VeiculoModeloAlteradoEvent(Id, modeloAnterior, novoModelo));
+    }
+
+    public void AlterarValor(decimal novoValor)
+    {
+        if (novoValor <= 0)
+            throw new DomainException("Valor deve ser maior que zero");
+
+        if (novoValor > 10_000_000)
+            throw new DomainException("Valor não pode exceder R$ 10.000.000");
+
+        var valorAnterior = Valor;
+        Valor = novoValor;
+        DataAlteracao = DateTime.UtcNow;
+
+        AddDomainEvent(new VeiculoValorAlteradoEvent(Id, valorAnterior, novoValor));
+    }
+
+    public void AdicionarManutencao(DateTime data, string descricao, decimal custo, string? observacoes = null)
+    {
+        if (data > DateTime.UtcNow)
+            throw new DomainException("Data da manutenção não pode ser no futuro");
+
+        if (string.IsNullOrWhiteSpace(descricao))
+            throw new DomainException("Descrição da manutenção é obrigatória");
+
+        if (custo < 0)
+            throw new DomainException("Custo da manutenção não pode ser negativo");
+
+        var manutencao = new Manutencao(Id, data, descricao, custo, observacoes);
+        _manutencoes.Add(manutencao);
+        DataAlteracao = DateTime.UtcNow;
+
+        AddDomainEvent(new ManutencaoAdicionadaEvent(Id, manutencao.Id, custo));
+    }
+
+    public void TransferirPropriedade(Guid novoProprietarioId, decimal precoTransferencia)
+    {
+        if (novoProprietarioId == Guid.Empty)
+            throw new DomainException("ID do novo proprietário é inválido");
+
+        if (novoProprietarioId == ProprietarioId)
+            throw new DomainException("Novo proprietário deve ser diferente do atual");
+
+        if (precoTransferencia < 0)
+            throw new DomainException("Preço de transferência não pode ser negativo");
+
+        var proprietarioAnterior = ProprietarioId;
+        ProprietarioId = novoProprietarioId;
+        DataAlteracao = DateTime.UtcNow;
+
+        AddDomainEvent(new VeiculoTransferidoEvent(Id, proprietarioAnterior, novoProprietarioId, precoTransferencia));
+    }
+
+    public void Inativar(string motivo)
+    {
+        if (string.IsNullOrWhiteSpace(motivo))
+            throw new DomainException("Motivo da inativação é obrigatório");
+
+        if (!Ativo)
+            throw new DomainException("Veículo já está inativo");
+
+        Ativo = false;
+        DataAlteracao = DateTime.UtcNow;
+
+        AddDomainEvent(new VeiculoInativadoEvent(Id, motivo));
+    }
+
+    public void Reativar()
+    {
+        if (Ativo)
+            throw new DomainException("Veículo já está ativo");
+
+        Ativo = true;
+        DataAlteracao = DateTime.UtcNow;
+
+        AddDomainEvent(new VeiculoReativadoEvent(Id));
+    }
+
+    // Business calculations
+    public decimal CalcularCustoManutencaoTotal()
+    {
+        return _manutencoes.Sum(m => m.Custo);
+    }
+
+    public decimal CalcularCustoManutencaoUltimoAno()
+    {
+        var umAnoAtras = DateTime.UtcNow.AddYears(-1);
+        return _manutencoes.Where(m => m.Data >= umAnoAtras).Sum(m => m.Custo);
+    }
+
+    public bool PrecisaManutencaoPreventiva()
+    {
+        if (!_manutencoes.Any())
+            return DateTime.UtcNow.Subtract(DataCriacao).Days > 180; // 6 meses sem manutenção
+
+        var ultimaManutencao = _manutencoes.Max(m => m.Data);
+        return DateTime.UtcNow.Subtract(ultimaManutencao).Days > 365; // 1 ano desde última manutenção
+    }
+
+    // Private validation methods
+    private void SetModelo(string modelo)
+    {
+        if (string.IsNullOrWhiteSpace(modelo))
+            throw new DomainException("Modelo é obrigatório");
+
+        if (modelo.Length < 2)
+            throw new DomainException("Modelo deve ter pelo menos 2 caracteres");
+
+        if (modelo.Length > 100)
+            throw new DomainException("Modelo não pode ter mais de 100 caracteres");
+
+        Modelo = modelo.Trim();
+    }
+
+    private void SetAno(int ano)
+    {
+        var anoMinimo = 1900;
+        var anoMaximo = DateTime.UtcNow.Year + 1;
+
+        if (ano < anoMinimo || ano > anoMaximo)
+            throw new DomainException($"Ano deve estar entre {anoMinimo} e {anoMaximo}");
+
+        Ano = ano;
+    }
+
+    private void SetValor(decimal valor)
+    {
+        if (valor <= 0)
+            throw new DomainException("Valor deve ser maior que zero");
+
+        if (valor > 10_000_000)
+            throw new DomainException("Valor não pode exceder R$ 10.000.000");
+
+        Valor = valor;
+    }
+
+    // Domain events management
+    private void AddDomainEvent(IDomainEvent domainEvent)
+    {
+        _domainEvents.Add(domainEvent);
+    }
+
+    public void ClearDomainEvents()
+    {
+        _domainEvents.Clear();
+    }
+}
+```
+
+## Complex Entity with Multiple Aggregates
+
+```csharp
+public class Contrato : AggregateRoot
+{
+    private readonly List<ContratoItem> _itens = new();
+    private readonly List<ContratoHistorico> _historico = new();
+
+    public Guid Id { get; private set; }
+    public string Numero { get; private set; }
+    public Guid ClienteId { get; private set; }
+    public DateTime DataInicio { get; private set; }
+    public DateTime DataFim { get; private set; }
+    public StatusContrato Status { get; private set; }
+    public decimal ValorTotal { get; private set; }
+    public DateTime DataCriacao { get; private set; }
+    public DateTime? DataAlteracao { get; private set; }
+
+    public IReadOnlyCollection<ContratoItem> Itens => _itens.AsReadOnly();
+    public IReadOnlyCollection<ContratoHistorico> Historico => _historico.AsReadOnly();
+
+    private Contrato() { }
+
+    public Contrato(string numero, Guid clienteId, DateTime dataInicio, DateTime dataFim)
+    {
+        Id = Guid.NewGuid();
+        Numero = numero ?? throw new ArgumentNullException(nameof(numero));
+        ClienteId = clienteId;
+        SetPeriodo(dataInicio, dataFim);
+        Status = StatusContrato.Rascunho;
+        ValorTotal = 0;
+        DataCriacao = DateTime.UtcNow;
+
+        AdicionarHistorico("Contrato criado", null, StatusContrato.Rascunho.ToString());
+        AddDomainEvent(new ContratoCriadoEvent(Id, numero, clienteId));
+    }
+
+    public void AdicionarItem(Guid veiculoId, decimal valorMensal, int quantidade = 1)
+    {
+        if (Status != StatusContrato.Rascunho)
+            throw new DomainException("Só é possível adicionar itens em contratos em rascunho");
+
+        if (valorMensal <= 0)
+            throw new DomainException("Valor mensal deve ser maior que zero");
+
+        if (quantidade <= 0)
+            throw new DomainException("Quantidade deve ser maior que zero");
+
+        // Business rule: Can't have duplicate vehicles
+        if (_itens.Any(i => i.VeiculoId == veiculoId))
+            throw new DomainException("Veículo já está incluído no contrato");
+
+        var item = new ContratoItem(Id, veiculoId, valorMensal, quantidade);
+        _itens.Add(item);
+        
+        RecalcularValorTotal();
+        AdicionarHistorico($"Item adicionado: Veículo {veiculoId}", null, $"Valor: {valorMensal:C}");
+        
+        AddDomainEvent(new ContratoItemAdicionadoEvent(Id, veiculoId, valorMensal));
+    }
+
+    public void RemoverItem(Guid veiculoId)
+    {
+        if (Status != StatusContrato.Rascunho)
+            throw new DomainException("Só é possível remover itens de contratos em rascunho");
+
+        var item = _itens.FirstOrDefault(i => i.VeiculoId == veiculoId);
+        if (item == null)
+            throw new DomainException("Veículo não encontrado no contrato");
+
+        _itens.Remove(item);
+        RecalcularValorTotal();
+        AdicionarHistorico($"Item removido: Veículo {veiculoId}", $"Valor: {item.ValorMensal:C}", null);
+        
+        AddDomainEvent(new ContratoItemRemovidoEvent(Id, veiculoId));
+    }
+
+    public void Aprovar(string aprovadoPor)
+    {
+        if (Status != StatusContrato.Rascunho)
+            throw new DomainException("Só é possível aprovar contratos em rascunho");
+
+        if (!_itens.Any())
+            throw new DomainException("Contrato deve ter pelo menos um item para ser aprovado");
+
+        if (string.IsNullOrWhiteSpace(aprovadoPor))
+            throw new DomainException("Responsável pela aprovação é obrigatório");
+
+        var statusAnterior = Status;
+        Status = StatusContrato.Aprovado;
+        DataAlteracao = DateTime.UtcNow;
+
+        AdicionarHistorico("Contrato aprovado", statusAnterior.ToString(), Status.ToString(), aprovadoPor);
+        AddDomainEvent(new ContratoAprovadoEvent(Id, aprovadoPor, ValorTotal));
+    }
+
+    public void Ativar()
+    {
+        if (Status != StatusContrato.Aprovado)
+            throw new DomainException("Só é possível ativar contratos aprovados");
+
+        if (DataInicio > DateTime.UtcNow.Date)
+            throw new DomainException("Não é possível ativar contrato antes da data de início");
+
+        var statusAnterior = Status;
+        Status = StatusContrato.Ativo;
+        DataAlteracao = DateTime.UtcNow;
+
+        AdicionarHistorico("Contrato ativado", statusAnterior.ToString(), Status.ToString());
+        AddDomainEvent(new ContratoAtivadoEvent(Id));
+    }
+
+    public void Finalizar(string motivo)
+    {
+        if (Status != StatusContrato.Ativo)
+            throw new DomainException("Só é possível finalizar contratos ativos");
+
+        if (string.IsNullOrWhiteSpace(motivo))
+            throw new DomainException("Motivo da finalização é obrigatório");
+
+        var statusAnterior = Status;
+        Status = StatusContrato.Finalizado;
+        DataAlteracao = DateTime.UtcNow;
+
+        AdicionarHistorico("Contrato finalizado", statusAnterior.ToString(), Status.ToString(), motivo);
+        AddDomainEvent(new ContratoFinalizadoEvent(Id, motivo));
+    }
+
+    // Business calculations
+    public decimal CalcularValorMensal()
+    {
+        return _itens.Sum(i => i.ValorMensal * i.Quantidade);
+    }
+
+    public decimal CalcularValorTotal()
+    {
+        var meses = CalcularDuracaoMeses();
+        return CalcularValorMensal() * meses;
+    }
+
+    public int CalcularDuracaoMeses()
+    {
+        return ((DataFim.Year - DataInicio.Year) * 12) + DataFim.Month - DataInicio.Month + 1;
+    }
+
+    public bool EstaVencido()
+    {
+        return Status == StatusContrato.Ativo && DateTime.UtcNow.Date > DataFim.Date;
+    }
+
+    // Private methods
+    private void SetPeriodo(DateTime dataInicio, DateTime dataFim)
+    {
+        if (dataInicio.Date < DateTime.UtcNow.Date)
+            throw new DomainException("Data de início não pode ser no passado");
+
+        if (dataFim.Date <= dataInicio.Date)
+            throw new DomainException("Data de fim deve ser posterior à data de início");
+
+        var duracaoMaxima = TimeSpan.FromDays(365 * 5); // 5 anos
+        if (dataFim.Subtract(dataInicio) > duracaoMaxima)
+            throw new DomainException("Duração do contrato não pode exceder 5 anos");
+
+        DataInicio = dataInicio.Date;
+        DataFim = dataFim.Date;
+    }
+
+    private void RecalcularValorTotal()
+    {
+        ValorTotal = CalcularValorTotal();
+        DataAlteracao = DateTime.UtcNow;
+    }
+
+    private void AdicionarHistorico(string acao, string? valorAnterior = null, string? valorNovo = null, string? responsavel = null)
+    {
+        var historico = new ContratoHistorico(Id, acao, valorAnterior, valorNovo, responsavel);
+        _historico.Add(historico);
+    }
+}
+```
+
+## Entity Base Classes
+
+### AggregateRoot Base Class
+```csharp
+public abstract class AggregateRoot : Entity
+{
+    private readonly List<IDomainEvent> _domainEvents = new();
+
+    public IReadOnlyCollection<IDomainEvent> DomainEvents => _domainEvents.AsReadOnly();
+
+    protected void AddDomainEvent(IDomainEvent domainEvent)
+    {
+        _domainEvents.Add(domainEvent);
+    }
+
+    public void ClearDomainEvents()
+    {
+        _domainEvents.Clear();
+    }
+}
+
+public abstract class Entity
+{
+    public Guid Id { get; protected set; }
+    public DateTime DataCriacao { get; protected set; }
+    public DateTime? DataAlteracao { get; protected set; }
+
+    protected Entity()
+    {
+        Id = Guid.NewGuid();
+        DataCriacao = DateTime.UtcNow;
+    }
+
+    protected Entity(Guid id)
+    {
+        Id = id;
+        DataCriacao = DateTime.UtcNow;
+    }
+
+    public override bool Equals(object? obj)
+    {
+        if (obj is not Entity other)
+            return false;
+
+        if (ReferenceEquals(this, other))
+            return true;
+
+        if (GetType() != other.GetType())
+            return false;
+
+        return Id == other.Id;
+    }
+
+    public override int GetHashCode()
+    {
+        return Id.GetHashCode();
+    }
+
+    public static bool operator ==(Entity? left, Entity? right)
+    {
+        return left?.Equals(right) ?? right is null;
+    }
+
+    public static bool operator !=(Entity? left, Entity? right)
+    {
+        return !(left == right);
+    }
+}
+```
+
+## Entity Configuration
+
+### Entity Framework Configuration
+```csharp
+public class VeiculoConfiguration : IEntityTypeConfiguration<Veiculo>
+{
+    public void Configure(EntityTypeBuilder<Veiculo> builder)
+    {
+        builder.ToTable("Veiculos");
+
+        builder.HasKey(v => v.Id);
+
+        builder.Property(v => v.Modelo)
+            .IsRequired()
+            .HasMaxLength(100);
+
+        builder.Property(v => v.Ano)
+            .IsRequired();
+
+        builder.Property(v => v.Valor)
+            .IsRequired()
+            .HasColumnType("decimal(18,2)");
+
+        builder.Property(v => v.ProprietarioId)
+            .IsRequired(false);
+
+        builder.Property(v => v.DataCriacao)
+            .IsRequired();
+
+        builder.Property(v => v.DataAlteracao)
+            .IsRequired(false);
+
+        builder.Property(v => v.Ativo)
+            .IsRequired()
+            .HasDefaultValue(true);
+
+        // Value object configuration
+        builder.OwnsOne(v => v.Placa, placa =>
+        {
+            placa.Property(p => p.Valor)
+                .HasColumnName("Placa")
+                .IsRequired()
+                .HasMaxLength(8);
+        });
+
+        // One-to-many relationship
+        builder.HasMany<Manutencao>("_manutencoes")
+            .WithOne()
+            .HasForeignKey("VeiculoId")
+            .OnDelete(DeleteBehavior.Cascade);
+
+        // Ignore domain events (not persisted)
+        builder.Ignore(v => v.DomainEvents);
+    }
+}
+```
+
+## Entity Properties
+
+| Property | Type | Purpose | Required |
+|----------|------|---------|----------|
+| **Id** | Guid | Unique identifier | Yes |
+| **Business Properties** | Various | Domain-specific data | Varies |
+| **DataCriacao** | DateTime | Creation timestamp | Yes |
+| **DataAlteracao** | DateTime? | Last modification timestamp | No |
+| **Domain Events** | List<IDomainEvent> | Events for side effects | No |
+| **Collections** | IReadOnlyCollection<T> | Related entities | No |
+
+## Business Rules Implementation
+
+### Validation in Constructor
+```csharp
+public Veiculo(string placa, string modelo, int ano, decimal valor)
+{
+    // Input validation
+    if (string.IsNullOrWhiteSpace(placa))
+        throw new ArgumentException("Placa é obrigatória", nameof(placa));
+
+    // Business rule validation
+    ValidarAno(ano);
+    ValidarValor(valor);
+
+    // Set properties
+    Id = Guid.NewGuid();
+    Placa = new Placa(placa);
+    Modelo = modelo;
+    Ano = ano;
+    Valor = valor;
+    DataCriacao = DateTime.UtcNow;
+    Ativo = true;
+
+    // Domain event
+    AddDomainEvent(new VeiculoCriadoEvent(Id, placa, modelo));
+}
+```
+
+### Business Rule Methods
+```csharp
+private void ValidarAno(int ano)
+{
+    var anoMinimo = 1900;
+    var anoMaximo = DateTime.UtcNow.Year + 1;
+
+    if (ano < anoMinimo || ano > anoMaximo)
+        throw new DomainException($"Ano deve estar entre {anoMinimo} e {anoMaximo}");
+}
+
+private void ValidarValor(decimal valor)
+{
+    if (valor <= 0)
+        throw new DomainException("Valor deve ser maior que zero");
+
+    if (valor > 10_000_000)
+        throw new DomainException("Valor máximo permitido é R$ 10.000.000");
+}
+```
+
+## Testing Entities
+
+### Unit Testing Domain Entities
+```csharp
+public class VeiculoTests
+{
+    [Fact]
+    public void Constructor_ComDadosValidos_DeveCriarVeiculo()
+    {
+        // Arrange & Act
+        var veiculo = new Veiculo("ABC1234", "Toyota Corolla", 2023, 50000);
+
+        // Assert
+        Assert.NotEqual(Guid.Empty, veiculo.Id);
+        Assert.Equal("ABC1234", veiculo.Placa.Valor);
+        Assert.Equal("Toyota Corolla", veiculo.Modelo);
+        Assert.Equal(2023, veiculo.Ano);
+        Assert.Equal(50000, veiculo.Valor);
+        Assert.True(veiculo.Ativo);
+        Assert.Single(veiculo.DomainEvents);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    [InlineData("   ")]
+    public void Constructor_ComModeloInvalido_DeveLancarExcecao(string modeloInvalido)
+    {
+        // Act & Assert
+        Assert.Throws<DomainException>(() => 
+            new Veiculo("ABC1234", modeloInvalido, 2023, 50000));
+    }
+
+    [Fact]
+    public void AlterarModelo_ComModeloValido_DeveAlterarEGerarEvento()
+    {
+        // Arrange
+        var veiculo = new Veiculo("ABC1234", "Toyota Corolla", 2023, 50000);
+        veiculo.ClearDomainEvents();
+
+        // Act
+        veiculo.AlterarModelo("Honda Civic");
+
+        // Assert
+        Assert.Equal("Honda Civic", veiculo.Modelo);
+        Assert.NotNull(veiculo.DataAlteracao);
+        Assert.Single(veiculo.DomainEvents);
+        Assert.IsType<VeiculoModeloAlteradoEvent>(veiculo.DomainEvents.First());
+    }
+}
+```
+
+## Best Practices
+
+1. **Rich Domain Models**: Include business logic and validation in entities
+2. **Immutable Construction**: Validate state in constructors
+3. **Encapsulation**: Use private setters and validate in business methods
+4. **Domain Events**: Raise events for important business actions
+5. **Value Objects**: Use value objects for complex data types
+6. **Business Rules**: Implement business rules as methods with clear names
+7. **Exception Handling**: Use domain-specific exceptions for business rule violations
+8. **Collections**: Expose collections as read-only to prevent external modification
+9. **Equality**: Implement proper equality based on identity
+10. **Testing**: Unit test business logic thoroughly with various scenarios
+
+This component ensures rich, well-encapsulated domain entities that properly enforce business rules and maintain data integrity following DDD principles.

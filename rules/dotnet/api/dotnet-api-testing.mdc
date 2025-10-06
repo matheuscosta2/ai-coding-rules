@@ -1,0 +1,901 @@
+---
+description: This rule provides comprehensive testing guidelines for .NET Web API development, covering unit tests, integration tests, performance tests, and security testing practices.
+globs: **/*.{cs,json}
+rules: @api-unit-test,@api-integration-test,@api-performance-test,@api-security-test
+rules_dependencies: dotnet-api-style-guide, dotnet-api-security, dotnet-api-components-complete
+---
+
+# .NET Web API Testing Guide: Comprehensive Testing Standards
+
+This guide provides detailed testing standards for .NET Web APIs at Localiza, covering all testing levels from unit tests to end-to-end testing.
+
+> **💡 Note**: For detailed implementation examples, refer to the specific component rules: @api-unit-test, @api-integration-test, @api-performance-test, @api-security-test.
+
+## 1. Testing Strategy Overview
+
+### 1.1. Testing Pyramid Structure
+
+```
+                    /\
+                   /  \
+                  / E2E \ 
+                 /______\
+                /        \
+               /Integration\
+              /__________\
+             /            \
+            /  Unit Tests   \
+           /________________\
+```
+
+**Testing Distribution:**
+- **Unit Tests (70%)**: Fast, isolated, focused on individual components
+- **Integration Tests (20%)**: Test component interactions and external dependencies
+- **End-to-End Tests (10%)**: Full application workflow testing
+
+### 1.2. Test Project Structure
+
+```
+Tests/
+├── Unit/                           # Unit tests
+│   ├── Controllers/               # Controller unit tests
+│   ├── Commands/                  # Command handler tests
+│   ├── Queries/                   # Query handler tests
+│   ├── Domain/                    # Domain model tests
+│   ├── Services/                  # Service tests
+│   └── Validators/                # Validator tests
+├── Integration/                   # Integration tests
+│   ├── Controllers/               # Controller integration tests
+│   ├── Repositories/              # Repository tests with real DB
+│   ├── Services/                  # External service integration
+│   └── EndToEnd/                  # Full workflow tests
+├── Performance/                   # Performance tests
+│   ├── LoadTests/                 # Load testing
+│   └── StressTests/               # Stress testing
+├── Security/                      # Security tests
+│   ├── AuthenticationTests/       # Auth testing
+│   └── VulnerabilityTests/        # Security vulnerability tests
+└── Fixtures/                      # Shared test fixtures
+    ├── DatabaseFixture.cs
+    ├── WebApplicationFixture.cs
+    └── TestDataBuilder.cs
+```
+
+## 2. Unit Testing Implementation
+
+### 2.1. Controller Unit Tests
+
+```csharp
+public class VeiculoControllerTests
+{
+    private readonly Mock<IMediator> _mockMediator;
+    private readonly Mock<ILogger<VeiculoController>> _mockLogger;
+    private readonly VeiculoController _controller;
+
+    public VeiculoControllerTests()
+    {
+        _mockMediator = new Mock<IMediator>();
+        _mockLogger = new Mock<ILogger<VeiculoController>>();
+        _controller = new VeiculoController(_mockMediator.Object, _mockLogger.Object);
+    }
+
+    [Fact]
+    public async Task CriarVeiculo_WithValidCommand_ShouldReturnCreatedResult()
+    {
+        // Arrange
+        var command = new InserirVeiculoCommand("ABC1234", "Toyota Corolla", 2023, 50000);
+        var expectedId = Guid.NewGuid();
+        
+        _mockMediator
+            .Setup(m => m.Send(It.IsAny<InserirVeiculoCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(expectedId);
+
+        // Act
+        var result = await _controller.CriarVeiculo(command, CancellationToken.None);
+
+        // Assert
+        var createdResult = Assert.IsType<CreatedAtActionResult>(result.Result);
+        Assert.Equal(nameof(VeiculoController.ObterVeiculo), createdResult.ActionName);
+        Assert.Equal(expectedId, ((dynamic)createdResult.Value).id);
+        
+        _mockMediator.Verify(
+            m => m.Send(It.Is<InserirVeiculoCommand>(c => c.Placa == "ABC1234"), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task CriarVeiculo_WithInvalidCommand_ShouldReturnBadRequest()
+    {
+        // Arrange
+        var command = new InserirVeiculoCommand("", "", 0, 0);
+        var validationException = new ValidationException(new[]
+        {
+            new ValidationFailure("Placa", "Placa é obrigatória"),
+            new ValidationFailure("Modelo", "Modelo é obrigatório")
+        });
+
+        _mockMediator
+            .Setup(m => m.Send(It.IsAny<InserirVeiculoCommand>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(validationException);
+
+        // Act
+        var result = await _controller.CriarVeiculo(command, CancellationToken.None);
+
+        // Assert
+        var badRequestResult = Assert.IsType<BadRequestObjectResult>(result.Result);
+        var problemDetails = Assert.IsType<ValidationProblemDetails>(badRequestResult.Value);
+        Assert.Contains("Placa", problemDetails.Errors.Keys);
+        Assert.Contains("Modelo", problemDetails.Errors.Keys);
+    }
+
+    [Theory]
+    [InlineData("ABC1234")]
+    [InlineData("XYZ9876")]
+    [InlineData("DEF5432")]
+    public async Task ObterVeiculo_WithExistingId_ShouldReturnVeiculo(string placa)
+    {
+        // Arrange
+        var veiculoId = Guid.NewGuid();
+        var expectedVeiculo = new VeiculoDto
+        {
+            Id = veiculoId,
+            Placa = placa,
+            Modelo = "Toyota Corolla",
+            Ano = 2023
+        };
+
+        _mockMediator
+            .Setup(m => m.Send(It.IsAny<ObterVeiculoPorIdQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(expectedVeiculo);
+
+        // Act
+        var result = await _controller.ObterVeiculo(veiculoId, CancellationToken.None);
+
+        // Assert
+        var okResult = Assert.IsType<OkObjectResult>(result.Result);
+        var veiculo = Assert.IsType<VeiculoDto>(okResult.Value);
+        Assert.Equal(expectedVeiculo.Id, veiculo.Id);
+        Assert.Equal(expectedVeiculo.Placa, veiculo.Placa);
+    }
+}
+```
+
+### 2.2. Command Handler Unit Tests
+
+```csharp
+public class InserirVeiculoCommandHandlerTests
+{
+    private readonly Mock<IVeiculoRepository> _mockRepository;
+    private readonly Mock<IValidator<InserirVeiculoCommand>> _mockValidator;
+    private readonly Mock<ILogger<InserirVeiculoCommandHandler>> _mockLogger;
+    private readonly InserirVeiculoCommandHandler _handler;
+
+    public InserirVeiculoCommandHandlerTests()
+    {
+        _mockRepository = new Mock<IVeiculoRepository>();
+        _mockValidator = new Mock<IValidator<InserirVeiculoCommand>>();
+        _mockLogger = new Mock<ILogger<InserirVeiculoCommandHandler>>();
+        
+        _handler = new InserirVeiculoCommandHandler(
+            _mockRepository.Object,
+            _mockValidator.Object,
+            _mockLogger.Object);
+    }
+
+    [Fact]
+    public async Task Handle_WithValidCommand_ShouldCreateVeiculoAndReturnId()
+    {
+        // Arrange
+        var command = new InserirVeiculoCommand("ABC1234", "Toyota Corolla", 2023, 50000);
+        var validationResult = new ValidationResult();
+        
+        _mockValidator
+            .Setup(v => v.ValidateAsync(It.IsAny<InserirVeiculoCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(validationResult);
+
+        _mockRepository
+            .Setup(r => r.InserirAsync(It.IsAny<Veiculo>(), It.IsAny<CancellationToken>()))
+            .Returns<Veiculo, CancellationToken>((veiculo, ct) => Task.FromResult(veiculo));
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        Assert.NotEqual(Guid.Empty, result);
+        
+        _mockValidator.Verify(
+            v => v.ValidateAsync(command, It.IsAny<CancellationToken>()),
+            Times.Once);
+            
+        _mockRepository.Verify(
+            r => r.InserirAsync(It.Is<Veiculo>(v => v.Placa == "ABC1234"), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_WithInvalidCommand_ShouldThrowValidationException()
+    {
+        // Arrange
+        var command = new InserirVeiculoCommand("", "", 0, 0);
+        var validationResult = new ValidationResult(new[]
+        {
+            new ValidationFailure("Placa", "Placa é obrigatória")
+        });
+
+        _mockValidator
+            .Setup(v => v.ValidateAsync(It.IsAny<InserirVeiculoCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(validationResult);
+
+        // Act & Assert
+        var exception = await Assert.ThrowsAsync<ValidationException>(
+            () => _handler.Handle(command, CancellationToken.None));
+            
+        Assert.Contains("Placa é obrigatória", exception.Errors.Select(e => e.ErrorMessage));
+        
+        _mockRepository.Verify(
+            r => r.InserirAsync(It.IsAny<Veiculo>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+}
+```
+
+### 2.3. Domain Model Unit Tests
+
+```csharp
+public class VeiculoTests
+{
+    [Theory]
+    [InlineData("ABC1234", "Toyota Corolla", 2023, 50000)]
+    [InlineData("XYZ9876", "Honda Civic", 2022, 45000)]
+    public void Constructor_WithValidData_ShouldCreateVeiculo(string placa, string modelo, int ano, decimal valor)
+    {
+        // Act
+        var veiculo = new Veiculo(placa, modelo, ano, valor);
+
+        // Assert
+        Assert.NotEqual(Guid.Empty, veiculo.Id);
+        Assert.Equal(placa, veiculo.Placa);
+        Assert.Equal(modelo, veiculo.Modelo);
+        Assert.Equal(ano, veiculo.Ano);
+        Assert.Equal(valor, veiculo.Valor);
+        Assert.True(veiculo.DataCriacao <= DateTime.UtcNow);
+    }
+
+    [Theory]
+    [InlineData(null, "Toyota Corolla", 2023, 50000)]
+    [InlineData("", "Toyota Corolla", 2023, 50000)]
+    [InlineData("ABC1234", null, 2023, 50000)]
+    [InlineData("ABC1234", "", 2023, 50000)]
+    public void Constructor_WithInvalidData_ShouldThrowException(string placa, string modelo, int ano, decimal valor)
+    {
+        // Act & Assert
+        Assert.Throws<ArgumentNullException>(() => new Veiculo(placa, modelo, ano, valor));
+    }
+
+    [Theory]
+    [InlineData(1800)]
+    [InlineData(2050)]
+    public void Constructor_WithInvalidYear_ShouldThrowDomainException(int ano)
+    {
+        // Act & Assert
+        var exception = Assert.Throws<DomainException>(
+            () => new Veiculo("ABC1234", "Toyota Corolla", ano, 50000));
+        Assert.Contains("Ano inválido", exception.Message);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1000)]
+    public void Constructor_WithInvalidValue_ShouldThrowDomainException(decimal valor)
+    {
+        // Act & Assert
+        var exception = Assert.Throws<DomainException>(
+            () => new Veiculo("ABC1234", "Toyota Corolla", 2023, valor));
+        Assert.Contains("Valor deve ser maior que zero", exception.Message);
+    }
+
+    [Fact]
+    public void AlterarModelo_WithValidModel_ShouldUpdateModel()
+    {
+        // Arrange
+        var veiculo = new Veiculo("ABC1234", "Toyota Corolla", 2023, 50000);
+        var novoModelo = "Toyota Camry";
+
+        // Act
+        veiculo.AlterarModelo(novoModelo);
+
+        // Assert
+        Assert.Equal(novoModelo, veiculo.Modelo);
+        Assert.NotNull(veiculo.DataAlteracao);
+        Assert.True(veiculo.DataAlteracao <= DateTime.UtcNow);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void AlterarModelo_WithInvalidModel_ShouldThrowDomainException(string novoModelo)
+    {
+        // Arrange
+        var veiculo = new Veiculo("ABC1234", "Toyota Corolla", 2023, 50000);
+
+        // Act & Assert
+        var exception = Assert.Throws<DomainException>(() => veiculo.AlterarModelo(novoModelo));
+        Assert.Contains("Modelo não pode ser vazio", exception.Message);
+    }
+}
+```
+
+## 3. Integration Testing Implementation
+
+### 3.1. Web Application Factory
+
+```csharp
+public class VeiculoApiFactory : WebApplicationFactory<Program>
+{
+    private readonly string _connectionString;
+
+    public VeiculoApiFactory()
+    {
+        _connectionString = $"Server=(localdb)\\MSSQLLocalDB;Database=VeiculoTestDb_{Guid.NewGuid()};Trusted_Connection=true;MultipleActiveResultSets=true";
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.ConfigureTestServices(services =>
+        {
+            // Remove the existing DbContext registration
+            var descriptor = services.SingleOrDefault(
+                d => d.ServiceType == typeof(DbContextOptions<ApplicationDbContext>));
+            if (descriptor != null)
+                services.Remove(descriptor);
+
+            // Add in-memory database for testing
+            services.AddDbContext<ApplicationDbContext>(options =>
+            {
+                options.UseInMemoryDatabase($"TestDb_{Guid.NewGuid()}");
+            });
+
+            // Replace external dependencies with mocks
+            services.Replace(ServiceDescriptor.Scoped<IExternalApiService>(
+                provider => Mock.Of<IExternalApiService>()));
+
+            // Override authentication for testing
+            services.AddAuthentication("Test")
+                .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>(
+                    "Test", options => { });
+        });
+
+        builder.UseEnvironment("Testing");
+    }
+}
+```
+
+### 3.2. Controller Integration Tests
+
+```csharp
+[Collection("VeiculoApi")]
+public class VeiculoControllerIntegrationTests : IClassFixture<VeiculoApiFactory>, IDisposable
+{
+    private readonly VeiculoApiFactory _factory;
+    private readonly HttpClient _client;
+
+    public VeiculoControllerIntegrationTests(VeiculoApiFactory factory)
+    {
+        _factory = factory;
+        _client = _factory.CreateClient();
+        
+        // Set up test authentication
+        _client.DefaultRequestHeaders.Authorization = 
+            new AuthenticationHeaderValue("Test", "test-user-id");
+    }
+
+    [Fact]
+    public async Task PostVeiculo_WithValidData_ShouldReturnCreated()
+    {
+        // Arrange
+        var command = new InserirVeiculoCommand("ABC1234", "Toyota Corolla", 2023, 50000);
+        var json = JsonSerializer.Serialize(command);
+        var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+        // Act
+        var response = await _client.PostAsync("/api/veiculo", content);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        
+        var responseContent = await response.Content.ReadAsStringAsync();
+        var result = JsonSerializer.Deserialize<VeiculoCreatedResponse>(responseContent);
+        Assert.NotEqual(Guid.Empty, result.Id);
+
+        // Verify location header
+        Assert.NotNull(response.Headers.Location);
+        Assert.Contains($"/api/veiculo/{result.Id}", response.Headers.Location.ToString());
+    }
+
+    [Fact]
+    public async Task GetVeiculo_WithExistingId_ShouldReturnVeiculo()
+    {
+        // Arrange - Create a vehicle first
+        var createCommand = new InserirVeiculoCommand("XYZ9876", "Honda Civic", 2022, 45000);
+        var createJson = JsonSerializer.Serialize(createCommand);
+        var createContent = new StringContent(createJson, Encoding.UTF8, "application/json");
+        
+        var createResponse = await _client.PostAsync("/api/veiculo", createContent);
+        var createResult = JsonSerializer.Deserialize<VeiculoCreatedResponse>(
+            await createResponse.Content.ReadAsStringAsync());
+
+        // Act
+        var response = await _client.GetAsync($"/api/veiculo/{createResult.Id}");
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        
+        var responseContent = await response.Content.ReadAsStringAsync();
+        var veiculo = JsonSerializer.Deserialize<VeiculoDto>(responseContent);
+        
+        Assert.Equal(createResult.Id, veiculo.Id);
+        Assert.Equal("XYZ9876", veiculo.Placa);
+        Assert.Equal("Honda Civic", veiculo.Modelo);
+    }
+
+    [Fact]
+    public async Task GetVeiculo_WithNonExistentId_ShouldReturnNotFound()
+    {
+        // Arrange
+        var nonExistentId = Guid.NewGuid();
+
+        // Act
+        var response = await _client.GetAsync($"/api/veiculo/{nonExistentId}");
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        
+        var responseContent = await response.Content.ReadAsStringAsync();
+        var problemDetails = JsonSerializer.Deserialize<ProblemDetails>(responseContent);
+        Assert.Contains("não encontrado", problemDetails.Detail);
+    }
+
+    [Theory]
+    [InlineData("", "Toyota Corolla", 2023, 50000)]
+    [InlineData("ABC1234", "", 2023, 50000)]
+    [InlineData("ABC1234", "Toyota Corolla", 1800, 50000)]
+    [InlineData("ABC1234", "Toyota Corolla", 2023, 0)]
+    public async Task PostVeiculo_WithInvalidData_ShouldReturnBadRequest(
+        string placa, string modelo, int ano, decimal valor)
+    {
+        // Arrange
+        var command = new InserirVeiculoCommand(placa, modelo, ano, valor);
+        var json = JsonSerializer.Serialize(command);
+        var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+        // Act
+        var response = await _client.PostAsync("/api/veiculo", content);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        
+        var responseContent = await response.Content.ReadAsStringAsync();
+        var problemDetails = JsonSerializer.Deserialize<ValidationProblemDetails>(responseContent);
+        Assert.True(problemDetails.Errors.Count > 0);
+    }
+
+    public void Dispose()
+    {
+        _client?.Dispose();
+    }
+}
+```
+
+### 3.3. Repository Integration Tests
+
+```csharp
+public class VeiculoRepositoryIntegrationTests : IDisposable
+{
+    private readonly ApplicationDbContext _context;
+    private readonly VeiculoRepository _repository;
+    private readonly ILogger<VeiculoRepository> _logger;
+
+    public VeiculoRepositoryIntegrationTests()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase($"TestDb_{Guid.NewGuid()}")
+            .Options;
+
+        _context = new ApplicationDbContext(options);
+        _logger = Mock.Of<ILogger<VeiculoRepository>>();
+        _repository = new VeiculoRepository(_context, _logger);
+    }
+
+    [Fact]
+    public async Task InserirAsync_WithValidVeiculo_ShouldPersistToDatabase()
+    {
+        // Arrange
+        var veiculo = new Veiculo("ABC1234", "Toyota Corolla", 2023, 50000);
+
+        // Act
+        var result = await _repository.InserirAsync(veiculo);
+
+        // Assert
+        var persistedVeiculo = await _context.Veiculos.FindAsync(veiculo.Id);
+        Assert.NotNull(persistedVeiculo);
+        Assert.Equal(veiculo.Id, persistedVeiculo.Id);
+        Assert.Equal(veiculo.Placa, persistedVeiculo.Placa);
+        Assert.Equal(veiculo.Modelo, persistedVeiculo.Modelo);
+    }
+
+    [Fact]
+    public async Task ObterPorPlacaAsync_WithExistingPlaca_ShouldReturnVeiculo()
+    {
+        // Arrange
+        var veiculo = new Veiculo("XYZ9876", "Honda Civic", 2022, 45000);
+        await _repository.InserirAsync(veiculo);
+
+        // Act
+        var result = await _repository.ObterPorPlacaAsync("XYZ9876");
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(veiculo.Id, result.Id);
+        Assert.Equal("XYZ9876", result.Placa);
+    }
+
+    [Fact]
+    public async Task ExistePlacaAsync_WithExistingPlaca_ShouldReturnTrue()
+    {
+        // Arrange
+        var veiculo = new Veiculo("DEF5432", "Ford Focus", 2021, 40000);
+        await _repository.InserirAsync(veiculo);
+
+        // Act
+        var exists = await _repository.ExistePlacaAsync("DEF5432");
+
+        // Assert
+        Assert.True(exists);
+    }
+
+    [Fact]
+    public async Task ExistePlacaAsync_WithNonExistentPlaca_ShouldReturnFalse()
+    {
+        // Act
+        var exists = await _repository.ExistePlacaAsync("NOTFOUND");
+
+        // Assert
+        Assert.False(exists);
+    }
+
+    public void Dispose()
+    {
+        _context?.Dispose();
+    }
+}
+```
+
+## 4. Performance Testing
+
+### 4.1. Load Testing with NBomber
+
+```csharp
+public class VeiculoApiLoadTests
+{
+    [Fact]
+    public void LoadTest_CreateVeiculo_ShouldHandleConcurrentRequests()
+    {
+        var factory = new VeiculoApiFactory();
+        var client = factory.CreateClient();
+
+        var scenario = Scenario.Create("create_veiculo", async context =>
+        {
+            var command = new InserirVeiculoCommand(
+                $"TST{Random.Shared.Next(1000, 9999)}", 
+                "Test Vehicle", 
+                2023, 
+                50000);
+
+            var json = JsonSerializer.Serialize(command);
+            var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+            var response = await client.PostAsync("/api/veiculo", content);
+            
+            return response.IsSuccessStatusCode ? Response.Ok() : Response.Fail();
+        })
+        .WithLoadSimulations(
+            Simulation.InjectPerSec(rate: 10, during: TimeSpan.FromMinutes(2)),
+            Simulation.KeepConstant(copies: 5, during: TimeSpan.FromMinutes(1))
+        );
+
+        NBomberRunner
+            .RegisterScenarios(scenario)
+            .Run();
+    }
+
+    [Fact]
+    public void StressTest_GetVeiculo_ShouldMaintainResponseTimes()
+    {
+        var factory = new VeiculoApiFactory();
+        var client = factory.CreateClient();
+
+        // Pre-populate test data
+        var veiculoId = CreateTestVeiculo(client);
+
+        var scenario = Scenario.Create("get_veiculo", async context =>
+        {
+            var response = await client.GetAsync($"/api/veiculo/{veiculoId}");
+            return response.IsSuccessStatusCode ? Response.Ok() : Response.Fail();
+        })
+        .WithLoadSimulations(
+            Simulation.InjectPerSec(rate: 50, during: TimeSpan.FromMinutes(5))
+        );
+
+        var stats = NBomberRunner
+            .RegisterScenarios(scenario)
+            .Run();
+
+        // Assert performance requirements
+        var scnStats = stats.AllOkCount > 0 ? stats.ScenarioStats[0] : null;
+        Assert.NotNull(scnStats);
+        Assert.True(scnStats.Ok.Response.Mean < 200, "Mean response time should be less than 200ms");
+        Assert.True(scnStats.Ok.Response.Percentile95 < 500, "95th percentile should be less than 500ms");
+    }
+
+    private Guid CreateTestVeiculo(HttpClient client)
+    {
+        var command = new InserirVeiculoCommand("LOAD1234", "Load Test Vehicle", 2023, 50000);
+        var json = JsonSerializer.Serialize(command);
+        var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+        var response = client.PostAsync("/api/veiculo", content).Result;
+        var result = JsonSerializer.Deserialize<VeiculoCreatedResponse>(
+            response.Content.ReadAsStringAsync().Result);
+
+        return result.Id;
+    }
+}
+```
+
+## 5. Security Testing
+
+### 5.1. Authentication and Authorization Tests
+
+```csharp
+public class SecurityTests : IClassFixture<VeiculoApiFactory>
+{
+    private readonly VeiculoApiFactory _factory;
+    private readonly HttpClient _client;
+
+    public SecurityTests(VeiculoApiFactory factory)
+    {
+        _factory = factory;
+        _client = _factory.CreateClient();
+    }
+
+    [Fact]
+    public async Task GetVeiculo_WithoutAuthentication_ShouldReturnUnauthorized()
+    {
+        // Arrange
+        var veiculoId = Guid.NewGuid();
+
+        // Act - No authentication header
+        var response = await _client.GetAsync($"/api/veiculo/{veiculoId}");
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetVeiculo_WithInvalidToken_ShouldReturnUnauthorized()
+    {
+        // Arrange
+        var veiculoId = Guid.NewGuid();
+        _client.DefaultRequestHeaders.Authorization = 
+            new AuthenticationHeaderValue("Bearer", "invalid-token");
+
+        // Act
+        var response = await _client.GetAsync($"/api/veiculo/{veiculoId}");
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("<script>alert('xss')</script>")]
+    [InlineData("'; DROP TABLE Veiculos; --")]
+    [InlineData("../../etc/passwd")]
+    public async Task PostVeiculo_WithMaliciousInput_ShouldReturnBadRequest(string maliciousInput)
+    {
+        // Arrange
+        SetupValidAuthentication();
+        var command = new InserirVeiculoCommand(maliciousInput, "Toyota Corolla", 2023, 50000);
+        var json = JsonSerializer.Serialize(command);
+        var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+        // Act
+        var response = await _client.PostAsync("/api/veiculo", content);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PostVeiculo_ExceedsRateLimit_ShouldReturnTooManyRequests()
+    {
+        // Arrange
+        SetupValidAuthentication();
+        var command = new InserirVeiculoCommand("RATE1234", "Rate Test Vehicle", 2023, 50000);
+        var json = JsonSerializer.Serialize(command);
+
+        // Act - Send multiple requests rapidly
+        var tasks = Enumerable.Range(0, 150) // Exceed rate limit
+            .Select(i => _client.PostAsync("/api/veiculo", 
+                new StringContent(json, Encoding.UTF8, "application/json")))
+            .ToArray();
+
+        var responses = await Task.WhenAll(tasks);
+
+        // Assert
+        var tooManyRequestsResponses = responses.Count(r => r.StatusCode == HttpStatusCode.TooManyRequests);
+        Assert.True(tooManyRequestsResponses > 0, "Should have rate limiting responses");
+    }
+
+    private void SetupValidAuthentication()
+    {
+        _client.DefaultRequestHeaders.Authorization = 
+            new AuthenticationHeaderValue("Test", "valid-user-id");
+    }
+}
+```
+
+## 6. Test Data Management
+
+### 6.1. Test Data Builders
+
+```csharp
+public class VeiculoTestDataBuilder
+{
+    private string _placa = "ABC1234";
+    private string _modelo = "Toyota Corolla";
+    private int _ano = 2023;
+    private decimal _valor = 50000;
+
+    public static VeiculoTestDataBuilder Create() => new();
+
+    public VeiculoTestDataBuilder WithPlaca(string placa)
+    {
+        _placa = placa;
+        return this;
+    }
+
+    public VeiculoTestDataBuilder WithModelo(string modelo)
+    {
+        _modelo = modelo;
+        return this;
+    }
+
+    public VeiculoTestDataBuilder WithAno(int ano)
+    {
+        _ano = ano;
+        return this;
+    }
+
+    public VeiculoTestDataBuilder WithValor(decimal valor)
+    {
+        _valor = valor;
+        return this;
+    }
+
+    public Veiculo Build() => new(_placa, _modelo, _ano, _valor);
+
+    public InserirVeiculoCommand BuildCommand() => new(_placa, _modelo, _ano, _valor);
+
+    public VeiculoDto BuildDto() => new()
+    {
+        Id = Guid.NewGuid(),
+        Placa = _placa,
+        Modelo = _modelo,
+        Ano = _ano,
+        Valor = _valor,
+        DataCriacao = DateTime.UtcNow
+    };
+}
+```
+
+### 6.2. Database Fixture
+
+```csharp
+public class DatabaseFixture : IDisposable
+{
+    public ApplicationDbContext Context { get; private set; }
+
+    public DatabaseFixture()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase($"TestDb_{Guid.NewGuid()}")
+            .Options;
+
+        Context = new ApplicationDbContext(options);
+        SeedTestData();
+    }
+
+    private void SeedTestData()
+    {
+        var veiculos = new[]
+        {
+            VeiculoTestDataBuilder.Create().WithPlaca("TEST001").Build(),
+            VeiculoTestDataBuilder.Create().WithPlaca("TEST002").WithModelo("Honda Civic").Build(),
+            VeiculoTestDataBuilder.Create().WithPlaca("TEST003").WithAno(2022).Build()
+        };
+
+        Context.Veiculos.AddRange(veiculos);
+        Context.SaveChanges();
+    }
+
+    public void Dispose()
+    {
+        Context?.Dispose();
+    }
+}
+```
+
+## 7. Test Configuration and Best Practices
+
+### 7.1. Test Configuration
+
+```json
+// appsettings.Testing.json
+{
+  "ConnectionStrings": {
+    "DefaultConnection": "Server=(localdb)\\MSSQLLocalDB;Database=VeiculoTestDb;Trusted_Connection=true"
+  },
+  "Authentication": {
+    "Authority": "https://test-identity.localiza.com",
+    "Audience": "test-api"
+  },
+  "Logging": {
+    "LogLevel": {
+      "Default": "Warning",
+      "Microsoft": "Warning",
+      "Microsoft.Hosting.Lifetime": "Information"
+    }
+  },
+  "Testing": {
+    "DisableAuthentication": true,
+    "UseInMemoryDatabase": true
+  }
+}
+```
+
+### 7.2. Testing Best Practices Checklist
+
+#### Unit Tests
+- ✅ Test one thing at a time
+- ✅ Use descriptive test names
+- ✅ Follow AAA pattern (Arrange, Act, Assert)
+- ✅ Mock external dependencies
+- ✅ Test both happy path and edge cases
+- ✅ Use Theory tests for multiple inputs
+
+#### Integration Tests
+- ✅ Test component interactions
+- ✅ Use realistic test data
+- ✅ Clean up test data after each test
+- ✅ Test error scenarios
+- ✅ Verify external service integrations
+- ✅ Test database transactions
+
+#### Performance Tests
+- ✅ Define clear performance requirements
+- ✅ Test under realistic load conditions
+- ✅ Monitor resource usage
+- ✅ Test concurrent scenarios
+- ✅ Identify performance bottlenecks
+- ✅ Regression test critical paths
+
+#### Security Tests
+- ✅ Test authentication and authorization
+- ✅ Validate input sanitization
+- ✅ Test rate limiting
+- ✅ Verify security headers
+- ✅ Test for common vulnerabilities
+- ✅ Validate error message security
+
+This comprehensive testing guide ensures high-quality, reliable, and secure .NET Web APIs through thorough testing at all levels.

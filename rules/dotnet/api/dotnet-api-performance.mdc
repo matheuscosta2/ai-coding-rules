@@ -1,0 +1,632 @@
+---
+description: Performance optimization guidelines for .NET Web APIs, covering caching strategies, database optimization, async patterns, and monitoring practices.
+globs: **/*.{cs,json}
+rules: @api-cache,@api-repository,@api-query,@api-monitoring
+rules_dependencies: dotnet-api-style-guide, dotnet-api-components-complete
+---
+
+# .NET Web API Performance Guide
+
+This guide provides performance optimization strategies for .NET Web APIs covering async patterns, caching, database optimization, and monitoring.
+
+> **💡 Note**: For detailed implementation examples, refer to the specific component rules: @api-cache, @api-repository, @api-query, @api-monitoring.
+
+## 1. Async Programming Best Practices
+
+### 1.1. Proper Async/Await Usage
+
+```csharp
+// ✅ CORRECT: Async all the way
+public async Task<ActionResult<VeiculoDto>> ObterVeiculoAsync(Guid id, CancellationToken cancellationToken)
+{
+    var veiculo = await _repository.ObterPorIdAsync(id, cancellationToken);
+    if (veiculo == null)
+        return NotFound();
+        
+    return Ok(_mapper.Map<VeiculoDto>(veiculo));
+}
+
+// ❌ INCORRECT: Blocking async code
+public ActionResult<VeiculoDto> ObterVeiculo(Guid id)
+{
+    var veiculo = _repository.ObterPorIdAsync(id, CancellationToken.None).Result; // Blocks thread
+    return Ok(_mapper.Map<VeiculoDto>(veiculo));
+}
+
+// ✅ CORRECT: ConfigureAwait(false) in libraries
+public async Task<Veiculo> ObterVeiculoAsync(Guid id, CancellationToken cancellationToken)
+{
+    var entity = await Context.Veiculos
+        .FirstOrDefaultAsync(v => v.Id == id, cancellationToken)
+        .ConfigureAwait(false);
+        
+    return entity;
+}
+```
+
+### 1.2. Cancellation Token Support
+
+```csharp
+public class VeiculoService : IVeiculoService
+{
+    public async Task<IEnumerable<Veiculo>> ProcessarVeiculosAsync(
+        IEnumerable<Guid> ids, 
+        CancellationToken cancellationToken = default)
+    {
+        var results = new List<Veiculo>();
+        
+        foreach (var id in ids)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            
+            var veiculo = await _repository.ObterPorIdAsync(id, cancellationToken);
+            if (veiculo != null)
+            {
+                results.Add(veiculo);
+            }
+        }
+        
+        return results;
+    }
+}
+```
+
+## 2. Caching Strategies
+
+### 2.1. Memory Caching Implementation
+
+```csharp
+public class CachedVeiculoService : IVeiculoService
+{
+    private readonly IVeiculoService _innerService;
+    private readonly IMemoryCache _cache;
+    private readonly ILogger<CachedVeiculoService> _logger;
+    private readonly TimeSpan _cacheDuration = TimeSpan.FromMinutes(15);
+
+    public async Task<VeiculoDto> ObterVeiculoAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var cacheKey = $"veiculo:{id}";
+        
+        if (_cache.TryGetValue(cacheKey, out VeiculoDto cachedVeiculo))
+        {
+            _logger.LogDebug("Cache hit for vehicle {Id}", id);
+            return cachedVeiculo;
+        }
+
+        var veiculo = await _innerService.ObterVeiculoAsync(id, cancellationToken);
+        if (veiculo != null)
+        {
+            var cacheOptions = new MemoryCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = _cacheDuration,
+                Priority = CacheItemPriority.Normal,
+                Size = 1
+            };
+
+            _cache.Set(cacheKey, veiculo, cacheOptions);
+            _logger.LogDebug("Cached vehicle {Id}", id);
+        }
+
+        return veiculo;
+    }
+}
+```
+
+### 2.2. Distributed Caching with Redis
+
+```csharp
+public class RedisVeiculoCache : IVeiculoCache
+{
+    private readonly IDistributedCache _cache;
+    private readonly ILogger<RedisVeiculoCache> _logger;
+    private readonly JsonSerializerOptions _jsonOptions;
+
+    public RedisVeiculoCache(IDistributedCache cache, ILogger<RedisVeiculoCache> logger)
+    {
+        _cache = cache;
+        _logger = logger;
+        _jsonOptions = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        };
+    }
+
+    public async Task<T> GetAsync<T>(string key, CancellationToken cancellationToken = default) where T : class
+    {
+        try
+        {
+            var cachedValue = await _cache.GetStringAsync(key, cancellationToken);
+            if (string.IsNullOrEmpty(cachedValue))
+                return null;
+
+            return JsonSerializer.Deserialize<T>(cachedValue, _jsonOptions);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error retrieving from cache with key {Key}", key);
+            return null;
+        }
+    }
+
+    public async Task SetAsync<T>(string key, T value, TimeSpan expiration, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var serializedValue = JsonSerializer.Serialize(value, _jsonOptions);
+            var options = new DistributedCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = expiration
+            };
+
+            await _cache.SetStringAsync(key, serializedValue, options, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error setting cache with key {Key}", key);
+        }
+    }
+}
+```
+
+## 3. Database Optimization (Dapper como padrão)
+
+### 3.1. Acesso com Dapper (padrões)
+
+Use Dapper/SqlClient como acesso padrão:
+
+```csharp
+using (var conn = await _connectionFactory.CreateOpenAsync(ct))
+using (var tx = conn.BeginTransaction())
+{
+    var data = await conn.QueryAsync<MyDto>(
+        sql: "SELECT col1, col2 FROM MyTable WHERE Id = @Id",
+        param: new { Id = id },
+        transaction: tx,
+        commandTimeout: 30
+    );
+    tx.Commit();
+}
+```
+
+Diretrizes:
+- SQL parametrizado, sem interpolação
+- Projeções (selecionar apenas colunas necessárias)
+- Timeouts e retry (Polly) onde aplicável
+- Cancelamento via `CancellationToken`
+
+### 3.2. (Alternativa Modern) Efficient Entity Framework Queries
+
+```csharp
+public class OptimizedVeiculoRepository : IVeiculoRepository
+{
+    private readonly ApplicationDbContext _context;
+
+    // ✅ CORRECT: Use AsNoTracking for read-only queries
+    public async Task<IEnumerable<VeiculoDto>> ObterVeiculosParaListagemAsync(
+        VeiculoFiltro filtro, 
+        CancellationToken cancellationToken)
+    {
+        return await _context.Veiculos
+            .AsNoTracking() // Better performance for read-only
+            .Where(v => string.IsNullOrEmpty(filtro.Placa) || v.Placa.Contains(filtro.Placa))
+            .Where(v => !filtro.AnoMinimo.HasValue || v.Ano >= filtro.AnoMinimo)
+            .Select(v => new VeiculoDto // Projection to avoid loading full entity
+            {
+                Id = v.Id,
+                Placa = v.Placa,
+                Modelo = v.Modelo,
+                Ano = v.Ano,
+                Valor = v.Valor
+            })
+            .OrderBy(v => v.Placa)
+            .ToListAsync(cancellationToken);
+    }
+
+    // ✅ CORRECT: Use Include for necessary related data
+    public async Task<Veiculo> ObterVeiculoComManutencoesprAsync(
+        Guid id, 
+        CancellationToken cancellationToken)
+    {
+        return await _context.Veiculos
+            .Include(v => v.Manutencoes.Where(m => m.Data >= DateTime.Now.AddYears(-1))) // Filtered include
+            .FirstOrDefaultAsync(v => v.Id == id, cancellationToken);
+    }
+
+    // ✅ CORRECT: Use pagination for large datasets
+    public async Task<PaginatedResult<VeiculoDto>> ObterVeiculosPaginadosAsync(
+        int pagina, 
+        int tamanhoPagina, 
+        CancellationToken cancellationToken)
+    {
+        var query = _context.Veiculos.AsNoTracking();
+        
+        var total = await query.CountAsync(cancellationToken);
+        
+        var items = await query
+            .OrderBy(v => v.Placa)
+            .Skip((pagina - 1) * tamanhoPagina)
+            .Take(tamanhoPagina)
+            .Select(v => new VeiculoDto
+            {
+                Id = v.Id,
+                Placa = v.Placa,
+                Modelo = v.Modelo,
+                Ano = v.Ano,
+                Valor = v.Valor
+            })
+            .ToListAsync(cancellationToken);
+
+        return new PaginatedResult<VeiculoDto>(items, total, pagina, tamanhoPagina);
+    }
+}
+```
+
+### 3.2. Connection Management
+
+```csharp
+// Connection pooling configuration
+builder.Services.AddDbContext<ApplicationDbContext>(options =>
+{
+    options.UseSqlServer(connectionString, sqlOptions =>
+    {
+        sqlOptions.EnableRetryOnFailure(
+            maxRetryCount: 3,
+            maxRetryDelay: TimeSpan.FromSeconds(5),
+            errorNumbersToAdd: null);
+        
+        sqlOptions.CommandTimeout(30);
+    });
+}, ServiceLifetime.Scoped);
+
+// Connection string optimization
+"Server=myServer;Database=myDb;User Id=myUser;Password=myPass;
+ Max Pool Size=100;Min Pool Size=5;
+ Connection Timeout=30;Command Timeout=30;
+ Pooling=true;MultipleActiveResultSets=true"
+```
+
+## 4. Response Optimization
+
+### 4.1. Response Compression
+
+```csharp
+// Program.cs
+builder.Services.Configure<GzipCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Optimal;
+});
+
+builder.Services.Configure<BrotliCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Optimal;
+});
+
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+    
+    options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(new[]
+    {
+        "application/json",
+        "application/xml",
+        "text/plain"
+    });
+});
+```
+
+### 4.2. Efficient Serialization
+
+```csharp
+// Configure System.Text.Json for performance
+builder.Services.Configure<JsonOptions>(options =>
+{
+    options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+    options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
+    options.SerializerOptions.PropertyNameCaseInsensitive = true;
+    
+    // Performance optimizations
+    options.SerializerOptions.WriteIndented = false; // Smaller payload
+    options.SerializerOptions.IgnoreReadOnlyFields = true;
+    options.SerializerOptions.IgnoreReadOnlyProperties = true;
+});
+
+// Custom converters for common types
+public class OptimizedDateTimeConverter : JsonConverter<DateTime>
+{
+    public override DateTime Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        return DateTime.Parse(reader.GetString()!);
+    }
+
+    public override void Write(Utf8JsonWriter writer, DateTime value, JsonSerializerOptions options)
+    {
+        writer.WriteStringValue(value.ToString("yyyy-MM-ddTHH:mm:ssZ"));
+    }
+}
+```
+
+## 5. Memory Management
+
+### 5.1. Object Pooling
+
+```csharp
+public class PooledVeiculoProcessor : IVeiculoProcessor
+{
+    private readonly ObjectPool<StringBuilder> _stringBuilderPool;
+    private readonly ObjectPool<List<Veiculo>> _listPool;
+
+    public PooledVeiculoProcessor(ObjectPoolProvider poolProvider)
+    {
+        _stringBuilderPool = poolProvider.CreateStringBuilderPool();
+        _listPool = poolProvider.Create<List<Veiculo>>();
+    }
+
+    public async Task<string> ProcessarVeiculosAsync(IEnumerable<Veiculo> veiculos)
+    {
+        var sb = _stringBuilderPool.Get();
+        var processedList = _listPool.Get();
+        
+        try
+        {
+            foreach (var veiculo in veiculos)
+            {
+                if (await ValidarVeiculoAsync(veiculo))
+                {
+                    processedList.Add(veiculo);
+                    sb.AppendLine($"Processed: {veiculo.Placa}");
+                }
+            }
+
+            return sb.ToString();
+        }
+        finally
+        {
+            _stringBuilderPool.Return(sb);
+            
+            processedList.Clear();
+            _listPool.Return(processedList);
+        }
+    }
+}
+```
+
+### 5.2. Disposable Pattern Implementation
+
+```csharp
+public class VeiculoService : IVeiculoService, IDisposable
+{
+    private readonly HttpClient _httpClient;
+    private readonly IDisposable _subscription;
+    private bool _disposed = false;
+
+    public VeiculoService(HttpClient httpClient)
+    {
+        _httpClient = httpClient;
+        _subscription = Observable.Timer(TimeSpan.FromMinutes(5))
+            .Subscribe(_ => CleanupCache());
+    }
+
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!_disposed && disposing)
+        {
+            _subscription?.Dispose();
+            _httpClient?.Dispose();
+            _disposed = true;
+        }
+    }
+
+    public void Dispose()
+    {
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
+}
+```
+
+## 6. Monitoring and Diagnostics
+
+### 6.1. Performance Counters
+
+```csharp
+public class PerformanceMetricsService
+{
+    private readonly IMetrics _metrics;
+    private readonly Counter<int> _requestCounter;
+    private readonly Histogram<double> _requestDuration;
+    private readonly Counter<int> _errorCounter;
+
+    public PerformanceMetricsService(IMeterFactory meterFactory)
+    {
+        var meter = meterFactory.Create("VeiculoApi");
+        
+        _requestCounter = meter.CreateCounter<int>("api_requests_total", 
+            description: "Total number of API requests");
+        
+        _requestDuration = meter.CreateHistogram<double>("api_request_duration_seconds",
+            description: "Duration of API requests in seconds");
+            
+        _errorCounter = meter.CreateCounter<int>("api_errors_total",
+            description: "Total number of API errors");
+    }
+
+    public void RecordRequest(string endpoint, string method, double duration, bool success)
+    {
+        _requestCounter.Add(1, new("endpoint", endpoint), new("method", method));
+        _requestDuration.Record(duration, new("endpoint", endpoint));
+        
+        if (!success)
+        {
+            _errorCounter.Add(1, new("endpoint", endpoint));
+        }
+    }
+}
+```
+
+### 6.2. Health Checks
+
+```csharp
+public class VeiculoApiHealthCheck : IHealthCheck
+{
+    private readonly IVeiculoRepository _repository;
+    private readonly IDistributedCache _cache;
+
+    public async Task<HealthCheckResult> CheckHealthAsync(
+        HealthCheckContext context, 
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            // Check database connectivity
+            var dbHealthy = await CheckDatabaseHealthAsync(cancellationToken);
+            if (!dbHealthy)
+                return HealthCheckResult.Unhealthy("Database is not responding");
+
+            // Check cache connectivity
+            var cacheHealthy = await CheckCacheHealthAsync(cancellationToken);
+            if (!cacheHealthy)
+                return HealthCheckResult.Degraded("Cache is not responding");
+
+            return HealthCheckResult.Healthy("All systems operational");
+        }
+        catch (Exception ex)
+        {
+            return HealthCheckResult.Unhealthy("Health check failed", ex);
+        }
+    }
+
+    private async Task<bool> CheckDatabaseHealthAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _repository.HealthCheckAsync(cancellationToken);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task<bool> CheckCacheHealthAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _cache.SetStringAsync("health_check", "ok", 
+                new DistributedCacheEntryOptions 
+                { 
+                    AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(10) 
+                }, 
+                cancellationToken);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}
+```
+
+## 7. Performance Best Practices
+
+### 7.1. Controller Optimization
+
+```csharp
+[ApiController]
+[Route("api/[controller]")]
+public class OptimizedVeiculoController : ControllerBase
+{
+    // ✅ Use ActionResult<T> for better performance
+    [HttpGet("{id:guid}")]
+    [ResponseCache(Duration = 300, VaryByQueryKeys = new[] { "id" })]
+    public async Task<ActionResult<VeiculoDto>> ObterVeiculo(
+        Guid id, 
+        CancellationToken cancellationToken)
+    {
+        var veiculo = await _service.ObterVeiculoAsync(id, cancellationToken);
+        return veiculo == null ? NotFound() : Ok(veiculo);
+    }
+
+    // ✅ Use streaming for large datasets
+    [HttpGet("export")]
+    public async IAsyncEnumerable<VeiculoDto> ExportarVeiculos(
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var veiculo in _service.ObterTodosVeiculosAsync(cancellationToken))
+        {
+            yield return _mapper.Map<VeiculoDto>(veiculo);
+        }
+    }
+
+    // ✅ Use bulk operations
+    [HttpPost("bulk")]
+    public async Task<ActionResult<BulkOperationResult>> CriarVeiculosEmLote(
+        [FromBody] IEnumerable<InserirVeiculoCommand> commands,
+        CancellationToken cancellationToken)
+    {
+        var result = await _service.CriarVeiculosEmLoteAsync(commands, cancellationToken);
+        return Ok(result);
+    }
+}
+```
+
+### 7.2. Configuration Optimization
+
+```csharp
+// appsettings.json - Performance settings
+{
+  "Kestrel": {
+    "Limits": {
+      "MaxConcurrentConnections": 100,
+      "MaxConcurrentUpgradedConnections": 100,
+      "MaxRequestBodySize": 10485760,
+      "KeepAliveTimeout": "00:02:00",
+      "RequestHeadersTimeout": "00:00:30"
+    }
+  },
+  "ConnectionStrings": {
+    "DefaultConnection": "Server=...;Max Pool Size=100;Min Pool Size=10;..."
+  },
+  "Caching": {
+    "DefaultTTL": "00:15:00",
+    "MaxCacheSize": "100MB"
+  }
+}
+```
+
+## Performance Checklist
+
+### ✅ Async Programming
+- Use async/await consistently
+- Implement proper cancellation token support
+- Use ConfigureAwait(false) in libraries
+- Avoid blocking async code
+
+### ✅ Caching
+- Implement appropriate caching strategies
+- Use memory caching for frequently accessed data
+- Implement distributed caching for scalability
+- Set appropriate cache expiration policies
+
+### ✅ Database Optimization
+- Use AsNoTracking for read-only queries
+- Implement proper pagination
+- Use projections to avoid over-fetching
+- Optimize connection pooling
+
+### ✅ Memory Management
+- Implement object pooling for frequently used objects
+- Use proper disposal patterns
+- Monitor memory usage and garbage collection
+- Avoid memory leaks in long-running operations
+
+### ✅ Response Optimization
+- Enable response compression
+- Use efficient serialization
+- Implement proper HTTP caching
+- Minimize payload sizes
+
+This performance guide ensures optimal performance for .NET Web APIs through proven optimization techniques and monitoring practices.

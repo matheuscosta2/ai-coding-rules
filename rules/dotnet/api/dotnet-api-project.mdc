@@ -1,0 +1,295 @@
+---
+description: This rule provides comprehensive guidelines for .NET Web API development at Localiza, incorporating Clean Architecture, CQRS patterns, and enterprise best practices.
+globs: **/*.{cs,csproj,json,yml}
+rules: @dotnet-api-components-complete,@dotnet-api-style-guide,@dotnet-api-security,@dotnet-api-testing,@dotnet-api-performance,@dotnet-nuget-packages
+rules_dependencies: dotnet-api-components-complete
+---
+
+# .NET Web API Project Guidelines
+
+This is the main rule for .NET Web API development using standard Microsoft and community packages. Follow these guidelines to ensure consistent, maintainable, and high-quality API applications.
+
+> Applicability Matrix: Common | Modern (.NET 6+) | Legacy (.NET Framework Web API 2)
+> - Dados: Dapper/SqlClient como padrão (Common). EF aparece apenas como alternativa (Modern).
+> - MediatR: apenas Modern.
+> - Mensageria: MassTransit 8.x apenas Modern; Legacy sem MassTransit (RabbitMQ.Client/Confluent.Kafka).
+> - Observabilidade: Datadog em ambos (Common), com correlação consistente.
+> - Consulte regras específicas em `modern/` e `legacy/` para detalhes do stack.
+
+## Component-Based Development
+
+This project uses a component-based approach. Load specific component rules based on your current task:
+
+### 🎯 **Quick Component Reference**
+```csharp
+// @api-controller - REST API controllers
+[ApiController]
+[Route("api/[controller]")]
+public class VeiculoController : ControllerBase
+
+// @api-command - CQRS commands  
+public record CriarVeiculoCommand(...) : IRequest<VeiculoResponse>;
+
+// @api-entity - Domain entities
+public class Veiculo : AggregateRoot
+
+// @api-repository - Data access
+public class VeiculoRepository : BaseRepository<Veiculo>, IVeiculoRepository
+```
+
+### 📚 **Comprehensive Component Catalog**
+- **Load @dotnet-api-components-complete** - Complete reference with 30+ components
+- **Load specific components** - @api-controller, @api-entity, @api-command, etc.
+- **Load by layer** - Presentation, Application, Domain, Infrastructure, Testing
+
+### 🔧 **Supporting Rules**
+- **@dotnet-api-style-guide** - Coding standards and architecture patterns
+- **@dotnet-api-security** - Authentication, authorization, and security practices  
+- **@dotnet-api-testing** - Unit, integration, and performance testing
+- **@dotnet-api-performance** - Performance optimization guidelines
+- **@dotnet-nuget-packages** - Package management and dependencies
+
+Also see:
+- Modern (.NET 6+): `modern/dotnet6-api-project.mdc`, `modern/api-controller-aspnetcore.mdc`, `modern/data-dapper-aspnetcore.mdc`, `modern/messaging-masstransit.mdc`, `modern/observability-datadog-aspnetcore.mdc`
+- Legacy (.NET Framework): `legacy/dotnet-framework-api-project.mdc`, `legacy/api-controller-webapi2.mdc`, `legacy/data-dapper-webapi2.mdc`, `legacy/messaging-legacy-rabbit-kafka.mdc`, `legacy/observability-datadog-webapi2.mdc`
+
+## Project Setup
+
+1. Configure development environment
+2. Set up Clean Architecture structure
+3. Follow coding standards
+4. Implement security practices
+5. Configure testing framework
+
+### Environment Setup
+
+1. Configure the NuGet registry (see @dotnet-nuget-packages)
+2. Install core dependencies:
+
+```xml
+<!-- Core .NET dependencies -->
+<PackageReference Include="Microsoft.AspNetCore.App" />
+<PackageReference Include="Microsoft.EntityFrameworkCore" />
+
+<!-- Core .NET Framework -->
+<PackageReference Include="Microsoft.Extensions.Logging" />
+<PackageReference Include="Serilog.AspNetCore" />
+<PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+<PackageReference Include="Microsoft.AspNetCore.DataProtection" />
+
+<!-- Architecture dependencies -->
+<PackageReference Include="MediatR" />
+<PackageReference Include="AutoMapper" />
+<PackageReference Include="FluentValidation.AspNetCore" />
+```
+
+### Clean Architecture Integration
+
+Follow the Clean Architecture setup (@dotnet-api-style-guide):
+
+```csharp
+// Program.cs
+var builder = WebApplication.CreateBuilder(args);
+
+// Add services
+builder.Services.AddControllers();
+builder.Services.AddMediatR(cfg => cfg.RegisterServicesFromAssemblies(Assembly.GetExecutingAssembly()));
+builder.Services.AddInfrastructure(builder.Configuration);
+
+var app = builder.Build();
+
+// Configure pipeline
+app.UseHttpSecurityMiddleware();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseMiddleware<ExceptionMiddleware>();
+```
+
+## Project Structure
+
+Follow the Clean Architecture and Domain-Driven Design pattern (@dotnet-api-style-guide):
+
+```
+project_root/
+├── src/
+│  ├──📁 [ProjectName].Web.Api/           # API Layer (Presentation)
+│  │  ├──📁 Controllers/                  # API Controllers
+│  │  │  ├── VeiculoController.cs        
+│  │  │  ├── ExemploController.cs        
+│  │  │  └── HealthController.cs         
+│  │  ├──📁 Commands/                     # CQRS Commands
+│  │  │  ├── InserirVeiculoCommand.cs    
+│  │  │  ├── InserirVeiculoCommandHandler.cs
+│  │  │  └── AlterarVeiculoCommand.cs    
+│  │  ├──📁 Queries/                      # CQRS Queries
+│  │  │  ├── ObterVeiculoQuery.cs        
+│  │  │  ├── ObterVeiculoQueryHandler.cs 
+│  │  │  └── ListarVeiculosQuery.cs      
+│  │  ├──📁 Middlewares/                  # Custom Middlewares
+│  │  │  ├── ExceptionMiddleware.cs      
+│  │  │  ├── AuthenticationMiddleware.cs 
+│  │  │  └── ValidationMiddleware.cs     
+│  │  ├──📁 Models/                       # DTOs and View Models
+│  │  │  ├── Requests/                   
+│  │  │  ├── Responses/                  
+│  │  │  └── ViewModels/                 
+│  │  ├──📁 Extensions/                   # Extension Methods
+│  │  │  ├── ServiceCollectionExtensions.cs
+│  │  │  └── WebApplicationExtensions.cs
+│  │  ├──📁 Filters/                      # Action Filters
+│  │  │  ├── ValidationFilter.cs         
+│  │  │  └── LoggingFilter.cs           
+│  │  ├── Program.cs                      # Application entry point
+│  │  ├── appsettings.json               # Configuration
+│  │  └── GlobalUsings.cs                # Global using statements
+│  ├──📁 [ProjectName].Domain/            # Domain Layer
+│  │  ├──📁 AggregatesModel/             # Domain Models
+│  │  │  ├── Veiculo.cs                  # Entity
+│  │  │  ├── IVeiculoRepository.cs       # Repository Interface
+│  │  │  └── VeiculoService.cs           # Domain Service
+│  │  ├──📁 Events/                       # Domain Events
+│  │  │  ├── VeiculoCriadoEvent.cs       
+│  │  │  └── VeiculoAlteradoEvent.cs     
+│  │  ├──📁 Exceptions/                   # Domain Exceptions
+│  │  │  ├── DomainException.cs          
+│  │  │  └── VeiculoNotFoundException.cs 
+│  │  ├──📁 ValueObjects/                 # Value Objects
+│  │  │  ├── Placa.cs                    
+│  │  │  └── Email.cs                    
+│  │  └── Constantes.cs                   # Domain Constants
+│  ├──📁 [ProjectName].Infrastructure/    # Infrastructure Layer
+│  │  ├──📁 Data/                        # Data Access
+│  │  │  ├──📁 Repositories/             
+│  │  │  │  ├── VeiculoRepository.cs     
+│  │  │  │  └── BaseRepository.cs        
+│  │  │  ├──📁 Contexts/                 
+│  │  │  │  ├── ApplicationDbContext.cs  
+│  │  │  │  └── MongoContext.cs          
+│  │  │  └──📁 Configurations/           
+│  │  │     ├── VeiculoConfiguration.cs  
+│  │  │     └── DatabaseConfiguration.cs 
+│  │  ├──📁 Services/                     # External Services
+│  │  │  ├──📁 Http/                     
+│  │  │  │  ├── HttpClientService.cs     
+│  │  │  │  └── ApiGatewayService.cs     
+│  │  │  ├──📁 Messaging/                
+│  │  │  │  ├── KafkaService.cs          
+│  │  │  │  └── RabbitMqService.cs       
+│  │  │  └──📁 Cache/                    
+│  │  │     ├── RedisService.cs          
+│  │  │     └── MemoryCacheService.cs    
+│  │  ├──📁 Setup/                        # Infrastructure Setup
+│  │  │  ├── DatabaseSetup.cs            
+│  │  │  ├── CacheSetup.cs               
+│  │  │  └── MessagingSetup.cs           
+│  │  └── Setup.cs                        # Main infrastructure setup
+│  └──📁 [ProjectName].Tests/             # Test Layer
+│     ├──📁 Controllers/                  # Controller Tests
+│     │  ├── VeiculoControllerTests.cs   
+│     │  └── TestBase.cs                 
+│     ├──📁 Commands/                     # Command Tests
+│     │  ├── InserirVeiculoCommandHandlerTests.cs
+│     │  └── CommandTestBase.cs          
+│     ├──📁 Integration/                  # Integration Tests
+│     │  ├── VeiculoIntegrationTests.cs  
+│     │  └── IntegrationTestBase.cs      
+│     ├──📁 Fixtures/                     # Test Fixtures
+│     │  ├── VeiculoFixture.cs           
+│     │  └── DatabaseFixture.cs          
+│     └──📁 Mocks/                        # Mock Objects
+│        ├── VeiculoRepositoryMock.cs    
+│        └── MockHelper.cs               
+├── azure-pipelines.yml                   # CI/CD Pipeline
+├── Dockerfile                            # Container configuration
+├── .gitignore                            # Git ignore rules
+└── README.md                             # Project documentation
+```
+
+## File Naming Conventions
+
+Follow the C# and .NET naming conventions (@dotnet-api-style-guide):
+
+- **Namespaces:** Use PascalCase with company prefix (`CompanyName.ProjectName.Layer`)
+- **Classes:** Use PascalCase (`VeiculoController`, `InserirVeiculoCommand`)
+- **Interfaces:** Use PascalCase with 'I' prefix (`IVeiculoRepository`, `IVeiculoService`)
+- **Methods:** Use PascalCase (`InserirVeiculo`, `ObterVeiculoPorId`)
+- **Properties:** Use PascalCase (`Id`, `Nome`, `DataCriacao`)
+- **Fields:** Use camelCase with underscore prefix (`_veiculoRepository`, `_logger`)
+- **Parameters:** Use camelCase (`veiculo`, `id`, `command`)
+- **Constants:** Use PascalCase (`MaximoVeiculos`, `DefaultTimeout`)
+
+### Specific Patterns
+
+- **Controllers:** `[Entity]Controller.cs` (`VeiculoController.cs`)
+- **Commands:** `[Action][Entity]Command.cs` (`InserirVeiculoCommand.cs`)
+- **Command Handlers:** `[Action][Entity]CommandHandler.cs` (`InserirVeiculoCommandHandler.cs`)
+- **Queries:** `[Action][Entity]Query.cs` (`ObterVeiculoQuery.cs`)
+- **Query Handlers:** `[Action][Entity]QueryHandler.cs` (`ObterVeiculoQueryHandler.cs`)
+- **Repositories:** `[Entity]Repository.cs` (`VeiculoRepository.cs`)
+- **Services:** `[Entity]Service.cs` (`VeiculoService.cs`)
+- **Tests:** `[ClassName]Tests.cs` (`VeiculoControllerTests.cs`)
+- **DTOs:** `[Entity][Purpose]Dto.cs` (`VeiculoCreateDto.cs`, `VeiculoResponseDto.cs`)
+
+## Implementation Guide
+
+### 🚀 **Getting Started Workflow**
+
+1. **Load @dotnet-api-components-complete** - Get overview of all available components
+2. **Choose your components** - Select based on current development task
+3. **Follow component guidelines** - Each component has detailed implementation instructions
+4. **Reference supporting rules** - Use style guide, security, testing rules as needed
+
+### 📋 **Component-Driven Development Process**
+
+#### **Phase 1: Domain Foundation**
+```csharp
+// @api-entity - Start with domain models
+public class Veiculo : AggregateRoot
+
+// @api-value-object - Add value objects  
+public record Placa(string Valor)
+
+// @api-repository - Define repository interfaces
+public interface IVeiculoRepository
+```
+
+#### **Phase 2: Application Logic**
+```csharp
+// @api-command - Implement commands
+public record CriarVeiculoCommand(...) : IRequest<VeiculoResponse>
+
+// @api-query - Add queries
+public record ObterVeiculoQuery(...) : IRequest<VeiculoResponse>
+
+// @api-validator - Include validation
+public class CriarVeiculoCommandValidator : AbstractValidator<CriarVeiculoCommand>
+```
+
+#### **Phase 3: API Endpoints**
+```csharp
+// @api-controller - Create controllers
+[ApiController]
+public class VeiculoController : ControllerBase
+
+// @api-dto - Define DTOs
+public record VeiculoResponse(...)
+```
+
+#### **Phase 4: Infrastructure & Testing**
+```csharp
+// @api-repository - Implement repositories
+public class VeiculoRepository : BaseRepository<Veiculo>
+
+// @api-unit-test - Add comprehensive tests
+public class VeiculoControllerTests
+```
+
+### 🎯 **Best Practices Summary**
+
+- **🏗️ Clean Architecture**: Dependencies point inward, separated by layers
+- **⚡ CQRS Pattern**: Commands for writes, queries for reads
+- **🛡️ Security First**: Authentication, authorization, input validation
+- **🧪 Test-Driven**: Unit, integration, and performance testing
+- **📊 Component-Based**: Reusable, consistent building blocks
+
+For detailed implementation guidance, load the specific component rules you need.

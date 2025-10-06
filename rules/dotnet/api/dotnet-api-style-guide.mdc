@@ -1,0 +1,201 @@
+---
+description: This rule provides comprehensive coding standards for .NET Web API development, covering Clean Architecture, CQRS patterns, DDD principles, and Localiza-specific conventions.
+globs: **/*.{cs,csproj,json}
+rules: @api-controller,@api-command,@api-query,@api-entity,@api-repository,@api-validator,@api-dto,@api-middleware
+rules_dependencies: dotnet-api-security, dotnet-api-testing, dotnet-api-performance, dotnet-api-components-complete
+---
+
+# .NET Web API Style Guide: Comprehensive Development Standards
+
+This guide provides detailed coding standards for developing .NET Web APIs at Localiza, covering architecture patterns, naming conventions, and best practices.
+
+> **💡 Note**: For detailed implementation examples, refer to the specific component rules: @api-controller, @api-command, @api-query, @api-entity, @api-repository, etc.
+
+## 1. Clean Architecture Implementation
+
+### 1.1. Layer Structure and Responsibilities
+
+Follow a strict Clean Architecture approach with clear layer boundaries:
+
+```
+Presentation Layer (API)
+├── Controllers/          # HTTP endpoints and routing
+├── Commands/            # CQRS command definitions  
+├── Queries/             # CQRS query definitions
+├── Middlewares/         # Cross-cutting concerns
+├── Models/              # DTOs and ViewModels
+├── Filters/             # Action filters
+└── Extensions/          # Service configuration
+
+Application Layer (Domain)
+├── AggregatesModel/     # Domain entities and repositories
+├── Events/              # Domain events
+├── Exceptions/          # Domain-specific exceptions
+├── ValueObjects/        # Domain value objects
+├── Services/            # Domain services
+└── Interfaces/          # Domain abstractions
+
+Infrastructure Layer
+├── Data/                # Data access implementation
+├── Services/            # External service integrations
+├── Messaging/           # Event/message handling
+├── Cache/               # Caching implementations
+└── Setup/               # Infrastructure configuration
+```
+
+### 1.2. Dependency Rules
+
+**Critical**: Dependencies must always point inward toward the domain:
+
+```csharp
+// ✅ CORRECT: Infrastructure depends on Domain
+public class VeiculoRepository : IVeiculoRepository // Domain interface
+{
+    // Infrastructure implementation
+}
+
+// ✅ CORRECT: API depends on Domain  
+public class VeiculoController : ControllerBase
+{
+    private readonly IMediator _mediator; // Domain abstraction
+}
+
+// ❌ INCORRECT: Domain depending on Infrastructure
+public class Veiculo
+{
+    public void Save() 
+    {
+        var repository = new VeiculoRepository(); // Infrastructure dependency
+    }
+}
+```
+
+## 2. CQRS (Command Query Responsibility Segregation)
+
+### 2.1. Command Pattern Implementation
+
+Commands represent state-changing operations and should follow these principles:
+- **Immutable records** for command definitions
+- **Separate handlers** for each command with single responsibility
+- **Validation** before execution using FluentValidation
+- **Logging** for audit trails and debugging
+
+> **📖 Detailed Implementation**: See @api-command for complete command patterns and examples
+
+### 2.2. Query Pattern Implementation
+
+Queries represent read-only operations and should follow these principles:
+- **Optimized for reading** with projections and caching
+- **Pagination support** for list operations
+- **Filtering capabilities** using specification pattern
+- **Performance considerations** with AsNoTracking
+
+> **📖 Detailed Implementation**: See @api-query for complete query patterns and examples
+
+## 3. Domain-Driven Design (DDD) Patterns
+
+### 3.1. Aggregate Root Implementation
+
+Aggregate roots should follow these principles:
+- **Encapsulation** with private setters and backing fields
+- **Rich behavior** with domain methods that enforce business rules
+- **Domain events** for side effects and integration
+- **Validation** in constructors and business methods
+- **Immutable state changes** through well-defined methods
+
+> **📖 Detailed Implementation**: See @api-entity for complete entity patterns and examples
+
+### 3.2. Value Objects Implementation
+
+Value objects should follow these principles:
+- **Immutability** using records or readonly classes
+- **Validation** in constructors with meaningful error messages
+- **Implicit operators** for convenient usage
+- **Behavior** related to the value's concept
+- **Equality by value** rather than reference
+
+> **📖 Detailed Implementation**: See @api-value-object for complete value object patterns and examples
+
+## 4. Repository Pattern Implementation
+
+Repository pattern provides abstraction over data access with these principles:
+- **Interface segregation** with domain-focused methods
+- **Base repository** for common CRUD operations
+- **Specific implementations** for business-specific queries
+- **Async operations** with proper cancellation token support
+- **Logging** for diagnostics and performance monitoring
+- **Specification pattern** for complex filtering
+
+> **📖 Detailed Implementation**: See @api-repository for complete repository patterns and examples
+
+## 5. Controller Implementation Standards
+
+REST API controllers should follow these principles:
+- **Single responsibility** focused on HTTP concerns
+- **Thin controllers** that delegate to application layer
+- **Proper HTTP semantics** with correct status codes
+- **Comprehensive documentation** with XML comments and OpenAPI attributes
+- **Error handling** with consistent problem details format
+- **Authentication and authorization** with appropriate attributes
+- **Async operations** with cancellation token support
+
+> **📖 Detailed Implementation**: See @api-controller for complete controller patterns and examples
+
+## 6. Validation Implementation
+
+FluentValidation should be used for comprehensive input validation with these principles:
+- **Async validation** for database-dependent rules (MustAsync)
+- **Conditional validation** using When() for complex scenarios
+- **Custom validators** for domain-specific validation logic
+- **Collection validation** using RuleForEach
+- **Dependency injection** for repository access in validators
+
+> **📖 Detailed Implementation**: See @api-validator for complete validation patterns and examples
+
+## 7. Exception Handling Standards
+
+Exception handling should follow these principles:
+- **Domain-specific exceptions** for business rule violations
+- **Global exception middleware** for consistent error responses
+- **Problem Details** format for API error responses
+- **Proper logging** with correlation IDs and structured data
+- **Security considerations** to avoid information disclosure
+
+> **📖 Detailed Implementation**: See @api-middleware for exception handling middleware patterns
+
+## 8. Naming Conventions Summary
+
+### 8.1. Classes and Interfaces
+- **Controllers**: `[Entity]Controller` (`VeiculoController`)
+- **Commands**: `[Action][Entity]Command` (`InserirVeiculoCommand`)
+- **Handlers**: `[Action][Entity]CommandHandler` (`InserirVeiculoCommandHandler`)
+- **Queries**: `[Action/Get][Entity]Query` (`ObterVeiculosQuery`)
+- **DTOs**: `[Entity][Purpose]Dto` (`VeiculoResponseDto`)
+- **Exceptions**: `[Entity][Reason]Exception` (`VeiculoNotFoundException`)
+- **Validators**: `[Command]Validator` (`InserirVeiculoCommandValidator`)
+
+### 8.2. Methods and Properties
+- **Controller Actions**: Use HTTP verbs (`CriarVeiculo`, `ObterVeiculo`, `AtualizarVeiculo`)
+- **Repository Methods**: Be descriptive (`ObterPorPlacaAsync`, `ExistePlacaAsync`)
+- **Domain Methods**: Express business actions (`AlterarModelo`, `AdicionarManutencao`)
+- **Properties**: Use PascalCase (`Id`, `Placa`, `DataCriacao`)
+
+## 9. Code Quality Standards
+
+### 9.1. Required Practices
+- Always use `ConfigureAwait(false)` in library code
+- Implement proper cancellation token support
+- Use nullable reference types consistently
+- Include comprehensive XML documentation
+- Follow async/await patterns correctly
+- Implement proper dispose patterns for resources
+
+### 9.2. Performance Considerations
+- Use `IAsyncEnumerable<T>` for streaming large datasets
+- Implement pagination for list operations
+- Use projection in queries to avoid over-fetching
+- Cache frequently accessed read-only data
+- Optimize database queries with proper indexing
+- Use `StringComparison.Ordinal` for non-linguistic comparisons
+
+This style guide ensures consistent, maintainable, and high-performance .NET Web API development following industry best practices and Localiza-specific standards.

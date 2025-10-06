@@ -1,0 +1,449 @@
+---
+description: Guidelines for implementing CQRS Queries and Query Handlers for data retrieval operations
+globs: **/*.cs
+---
+
+# Query & QueryHandler Component Guidelines
+
+The `Query` and `QueryHandler` components implement the CQRS pattern for read-only operations with optimized data access, filtering, and projection.
+
+## Query Definition
+
+Queries represent requests for data retrieval and should be immutable records:
+
+```csharp
+public record ObterVeiculoPorIdQuery(Guid Id) : IRequest<VeiculoResponse?>;
+
+public record ListarVeiculosQuery(
+    string? FiltroPlaca = null,
+    string? FiltroModelo = null,
+    int? AnoMinimo = null,
+    int? AnoMaximo = null,
+    int Pagina = 1,
+    int TamanhoPagina = 10
+) : IRequest<PaginatedResult<VeiculoListResponse>>;
+
+public record ObterVeiculosPorProprietarioQuery(
+    Guid ProprietarioId,
+    bool IncluirInativos = false
+) : IRequest<IEnumerable<VeiculoResponse>>;
+
+public record BuscarVeiculosQuery(
+    string TermoBusca,
+    int Pagina = 1,
+    int TamanhoPagina = 20
+) : IRequest<PaginatedResult<VeiculoSearchResponse>>;
+```
+
+## Query Handler Implementation
+
+Query handlers focus on efficient data retrieval with proper projections:
+
+```csharp
+public class ObterVeiculoPorIdQueryHandler : IRequestHandler<ObterVeiculoPorIdQuery, VeiculoResponse?>
+{
+    private readonly IVeiculoRepository _repository;
+    private readonly IMapper _mapper;
+    private readonly ILogger<ObterVeiculoPorIdQueryHandler> _logger;
+    private readonly ICacheService _cacheService;
+
+    public ObterVeiculoPorIdQueryHandler(
+        IVeiculoRepository repository,
+        IMapper mapper,
+        ILogger<ObterVeiculoPorIdQueryHandler> logger,
+        ICacheService cacheService)
+    {
+        _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+        _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _cacheService = cacheService ?? throw new ArgumentNullException(nameof(cacheService));
+    }
+
+    public async Task<VeiculoResponse?> Handle(
+        ObterVeiculoPorIdQuery request,
+        CancellationToken cancellationToken)
+    {
+        _logger.LogDebug("Obtendo veículo com ID {Id}", request.Id);
+
+        // 1. Check cache first
+        var cacheKey = $"veiculo:{request.Id}";
+        var cachedResponse = await _cacheService.GetAsync<VeiculoResponse>(cacheKey, cancellationToken);
+        if (cachedResponse != null)
+        {
+            _logger.LogDebug("Veículo encontrado no cache");
+            return cachedResponse;
+        }
+
+        // 2. Query database
+        var veiculo = await _repository.ObterPorIdAsync(request.Id, cancellationToken);
+        if (veiculo == null)
+        {
+            _logger.LogDebug("Veículo não encontrado");
+            return null;
+        }
+
+        // 3. Map to response
+        var response = _mapper.Map<VeiculoResponse>(veiculo);
+
+        // 4. Cache result
+        await _cacheService.SetAsync(cacheKey, response, TimeSpan.FromMinutes(15), cancellationToken);
+
+        _logger.LogDebug("Veículo obtido com sucesso");
+        return response;
+    }
+}
+```
+
+## List Query with Filtering and Pagination
+
+```csharp
+public class ListarVeiculosQueryHandler : IRequestHandler<ListarVeiculosQuery, PaginatedResult<VeiculoListResponse>>
+{
+    private readonly IVeiculoRepository _repository;
+    private readonly IMapper _mapper;
+    private readonly ILogger<ListarVeiculosQueryHandler> _logger;
+
+    public async Task<PaginatedResult<VeiculoListResponse>> Handle(
+        ListarVeiculosQuery request,
+        CancellationToken cancellationToken)
+    {
+        _logger.LogDebug("Listando veículos com filtros: {@Filtros}", request);
+
+        // 1. Build specification
+        var specification = new VeiculoSpecification()
+            .ComPlaca(request.FiltroPlaca)
+            .ComModelo(request.FiltroModelo)
+            .ComAnoEntre(request.AnoMinimo, request.AnoMaximo);
+
+        // 2. Query with pagination
+        var (veiculos, totalCount) = await _repository.ListarComPaginacaoAsync(
+            specification,
+            request.Pagina,
+            request.TamanhoPagina,
+            cancellationToken);
+
+        // 3. Map to response DTOs
+        var responsesVeiculos = _mapper.Map<IEnumerable<VeiculoListResponse>>(veiculos);
+
+        // 4. Create paginated result
+        var result = new PaginatedResult<VeiculoListResponse>(
+            items: responsesVeiculos,
+            totalCount: totalCount,
+            pageNumber: request.Pagina,
+            pageSize: request.TamanhoPagina);
+
+        _logger.LogDebug("Retornados {Count} veículos de {Total}", result.Items.Count(), result.TotalCount);
+        return result;
+    }
+}
+```
+
+## Complex Query with Joins and Projections
+
+```csharp
+public class ObterRelatorioVeiculosQueryHandler : IRequestHandler<ObterRelatorioVeiculosQuery, RelatorioVeiculosResponse>
+{
+    private readonly IApplicationDbContext _context;
+    private readonly ILogger<ObterRelatorioVeiculosQueryHandler> _logger;
+
+    public async Task<RelatorioVeiculosResponse> Handle(
+        ObterRelatorioVeiculosQuery request,
+        CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("Gerando relatório de veículos para período {DataInicio} - {DataFim}",
+            request.DataInicio, request.DataFim);
+
+        // Direct database query with projections for performance
+        var relatorio = await _context.Veiculos
+            .AsNoTracking()
+            .Include(v => v.Proprietario)
+            .Include(v => v.Manutencoes.Where(m => m.Data >= request.DataInicio && m.Data <= request.DataFim))
+            .Where(v => v.DataCriacao >= request.DataInicio && v.DataCriacao <= request.DataFim)
+            .GroupBy(v => new { v.Proprietario.Nome, Mes = v.DataCriacao.Month })
+            .Select(g => new RelatorioVeiculoItem
+            {
+                Proprietario = g.Key.Nome,
+                Mes = g.Key.Mes,
+                QuantidadeVeiculos = g.Count(),
+                ValorTotal = g.Sum(v => v.Valor),
+                CustoManutencao = g.SelectMany(v => v.Manutencoes).Sum(m => m.Valor)
+            })
+            .OrderBy(r => r.Mes)
+            .ThenBy(r => r.Proprietario)
+            .ToListAsync(cancellationToken);
+
+        var response = new RelatorioVeiculosResponse
+        {
+            Periodo = $"{request.DataInicio:yyyy-MM-dd} a {request.DataFim:yyyy-MM-dd}",
+            TotalVeiculos = relatorio.Sum(r => r.QuantidadeVeiculos),
+            ValorTotalFrota = relatorio.Sum(r => r.ValorTotal),
+            CustoTotalManutencao = relatorio.Sum(r => r.CustoManutencao),
+            Itens = relatorio
+        };
+
+        return response;
+    }
+}
+```
+
+## Search Query with Full-Text Search
+
+```csharp
+public class BuscarVeiculosQueryHandler : IRequestHandler<BuscarVeiculosQuery, PaginatedResult<VeiculoSearchResponse>>
+{
+    private readonly IVeiculoRepository _repository;
+    private readonly ISearchService _searchService;
+    private readonly IMapper _mapper;
+    private readonly ILogger<BuscarVeiculosQueryHandler> _logger;
+
+    public async Task<PaginatedResult<VeiculoSearchResponse>> Handle(
+        BuscarVeiculosQuery request,
+        CancellationToken cancellationToken)
+    {
+        _logger.LogDebug("Buscando veículos com termo '{TermoBusca}'", request.TermoBusca);
+
+        if (string.IsNullOrWhiteSpace(request.TermoBusca))
+        {
+            return new PaginatedResult<VeiculoSearchResponse>(
+                Enumerable.Empty<VeiculoSearchResponse>(), 0, request.Pagina, request.TamanhoPagina);
+        }
+
+        // 1. Search in search index (Elasticsearch, Azure Search, etc.)
+        var searchResults = await _searchService.SearchVeiculosAsync(
+            request.TermoBusca,
+            request.Pagina,
+            request.TamanhoPagina,
+            cancellationToken);
+
+        if (!searchResults.Any())
+        {
+            // 2. Fallback to database search
+            var specification = new VeiculoTextSearchSpecification(request.TermoBusca);
+            var (veiculos, totalCount) = await _repository.ListarComPaginacaoAsync(
+                specification,
+                request.Pagina,
+                request.TamanhoPagina,
+                cancellationToken);
+
+            var responses = _mapper.Map<IEnumerable<VeiculoSearchResponse>>(veiculos);
+            return new PaginatedResult<VeiculoSearchResponse>(responses, totalCount, request.Pagina, request.TamanhoPagina);
+        }
+
+        // 3. Enrich search results with additional data
+        var veiculoIds = searchResults.Select(r => r.Id).ToList();
+        var veiculosCompletos = await _repository.ObterPorIdsAsync(veiculoIds, cancellationToken);
+        
+        var responsesEnriquecidas = veiculosCompletos.Select(v => new VeiculoSearchResponse
+        {
+            Id = v.Id,
+            Placa = v.Placa,
+            Modelo = v.Modelo,
+            Ano = v.Ano,
+            Valor = v.Valor,
+            Relevancia = searchResults.First(r => r.Id == v.Id).Score
+        }).OrderByDescending(r => r.Relevancia);
+
+        return new PaginatedResult<VeiculoSearchResponse>(
+            responsesEnriquecidas, 
+            searchResults.TotalCount, 
+            request.Pagina, 
+            request.TamanhoPagina);
+    }
+}
+```
+
+## Query Validation
+
+While queries are typically read-only, validation is still important for parameters:
+
+```csharp
+public class ListarVeiculosQueryValidator : AbstractValidator<ListarVeiculosQuery>
+{
+    public ListarVeiculosQueryValidator()
+    {
+        RuleFor(x => x.Pagina)
+            .GreaterThan(0)
+            .WithMessage("Página deve ser maior que zero");
+
+        RuleFor(x => x.TamanhoPagina)
+            .InclusiveBetween(1, 100)
+            .WithMessage("Tamanho da página deve estar entre 1 e 100");
+
+        When(x => x.AnoMinimo.HasValue && x.AnoMaximo.HasValue, () => {
+            RuleFor(x => x.AnoMinimo)
+                .LessThanOrEqualTo(x => x.AnoMaximo)
+                .WithMessage("Ano mínimo deve ser menor ou igual ao ano máximo");
+        });
+
+        When(x => !string.IsNullOrEmpty(x.FiltroPlaca), () => {
+            RuleFor(x => x.FiltroPlaca)
+                .Matches(@"^[A-Z0-9\-]*$")
+                .WithMessage("Filtro de placa contém caracteres inválidos");
+        });
+    }
+}
+```
+
+## Query Properties
+
+| Property | Type | Purpose | Required |
+|----------|------|---------|----------|
+| **Filter Parameters** | Primitive types, enums | Filtering criteria for data | Optional |
+| **Pagination** | int Pagina, int TamanhoPagina | Pagination parameters | Recommended |
+| **Sorting** | string, enum | Sorting criteria | Optional |
+| **Includes** | bool, enum flags | Related data to include | Optional |
+| **IRequest<T>** | MediatR interface | Defines return type | Yes |
+
+## Query Handler Responsibilities
+
+| Responsibility | Description | Implementation |
+|----------------|-------------|----------------|
+| **Data Retrieval** | Efficiently query data sources | Repository pattern, direct DbContext |
+| **Filtering** | Apply search and filter criteria | Specification pattern, LINQ expressions |
+| **Projection** | Map to response DTOs | AutoMapper, manual mapping |
+| **Caching** | Cache frequently accessed data | Memory cache, distributed cache |
+| **Performance** | Optimize queries and memory usage | AsNoTracking, projections, indexing |
+| **Logging** | Query performance and diagnostics | Structured logging with metrics |
+
+## Performance Optimization Patterns
+
+### AsNoTracking for Read-Only Queries
+```csharp
+// ✅ CORRECT: Use AsNoTracking for read-only operations
+var veiculos = await _context.Veiculos
+    .AsNoTracking()
+    .Where(v => v.Ativo)
+    .ToListAsync(cancellationToken);
+
+// ❌ INCORRECT: Entity tracking for read-only operations
+var veiculos = await _context.Veiculos
+    .Where(v => v.Ativo)
+    .ToListAsync(cancellationToken);
+```
+
+### Projections to Reduce Data Transfer
+```csharp
+// ✅ CORRECT: Use projections to select only needed data
+var veiculos = await _context.Veiculos
+    .AsNoTracking()
+    .Select(v => new VeiculoListResponse
+    {
+        Id = v.Id,
+        Placa = v.Placa,
+        Modelo = v.Modelo,
+        Ano = v.Ano
+    })
+    .ToListAsync(cancellationToken);
+
+// ❌ INCORRECT: Loading full entities when only partial data is needed
+var veiculos = await _context.Veiculos
+    .AsNoTracking()
+    .ToListAsync(cancellationToken);
+var responses = veiculos.Select(v => new VeiculoListResponse { /* mapping */ });
+```
+
+### Efficient Pagination
+```csharp
+public async Task<PaginatedResult<T>> ListarComPaginacaoAsync<T>(
+    IQueryable<T> query,
+    int pagina,
+    int tamanhoPagina,
+    CancellationToken cancellationToken)
+{
+    var totalCount = await query.CountAsync(cancellationToken);
+    
+    var items = await query
+        .Skip((pagina - 1) * tamanhoPagina)
+        .Take(tamanhoPagina)
+        .ToListAsync(cancellationToken);
+
+    return new PaginatedResult<T>(items, totalCount, pagina, tamanhoPagina);
+}
+```
+
+## Caching Strategies
+
+### Simple Caching
+```csharp
+public async Task<VeiculoResponse?> Handle(ObterVeiculoPorIdQuery request, CancellationToken cancellationToken)
+{
+    var cacheKey = $"veiculo:{request.Id}";
+    
+    return await _cacheService.GetOrSetAsync(
+        cacheKey,
+        async () => {
+            var veiculo = await _repository.ObterPorIdAsync(request.Id, cancellationToken);
+            return veiculo != null ? _mapper.Map<VeiculoResponse>(veiculo) : null;
+        },
+        TimeSpan.FromMinutes(15),
+        cancellationToken);
+}
+```
+
+### Cache Invalidation
+```csharp
+public async Task InvalidarCacheVeiculo(Guid veiculoId)
+{
+    var cacheKeys = new[]
+    {
+        $"veiculo:{veiculoId}",
+        "veiculos:lista",
+        $"veiculos:proprietario:{veiculoId}"
+    };
+
+    await _cacheService.RemoveAsync(cacheKeys);
+}
+```
+
+## Testing Queries
+
+### Unit Testing Query Handlers
+```csharp
+public class ObterVeiculoPorIdQueryHandlerTests
+{
+    private readonly Mock<IVeiculoRepository> _mockRepository;
+    private readonly Mock<IMapper> _mockMapper;
+    private readonly Mock<ICacheService> _mockCacheService;
+    private readonly ObterVeiculoPorIdQueryHandler _handler;
+
+    [Fact]
+    public async Task Handle_ComVeiculoExistente_DeveRetornarVeiculo()
+    {
+        // Arrange
+        var veiculoId = Guid.NewGuid();
+        var query = new ObterVeiculoPorIdQuery(veiculoId);
+        var veiculo = new Veiculo("ABC1234", "Toyota Corolla", 2023, 50000);
+        var response = new VeiculoResponse(veiculo.Id, veiculo.Placa, veiculo.Modelo);
+
+        _mockCacheService.Setup(c => c.GetAsync<VeiculoResponse>(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                        .ReturnsAsync((VeiculoResponse?)null);
+        _mockRepository.Setup(r => r.ObterPorIdAsync(veiculoId, It.IsAny<CancellationToken>()))
+                      .ReturnsAsync(veiculo);
+        _mockMapper.Setup(m => m.Map<VeiculoResponse>(veiculo))
+                   .Returns(response);
+
+        // Act
+        var result = await _handler.Handle(query, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(veiculo.Placa, result.Placa);
+        _mockCacheService.Verify(c => c.SetAsync(It.IsAny<string>(), response, It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+}
+```
+
+## Best Practices
+
+1. **Use immutable records**: Queries should be immutable
+2. **Optimize for reading**: Use AsNoTracking, projections, and efficient queries
+3. **Implement caching**: Cache frequently accessed data with appropriate TTL
+4. **Support pagination**: Always implement pagination for list queries
+5. **Use specifications**: Implement query specifications for complex filtering
+6. **Validate input**: Validate query parameters to prevent errors
+7. **Log performance**: Monitor query execution times and optimize slow queries
+8. **Handle nulls**: Always handle cases where data might not exist
+9. **Use projections**: Select only the data you need to reduce transfer overhead
+10. **Test thoroughly**: Unit test query handlers with proper mocking and edge cases
+
+This component ensures efficient, cacheable, and maintainable data retrieval operations following CQRS principles and performance best practices.

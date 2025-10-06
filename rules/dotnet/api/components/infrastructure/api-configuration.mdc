@@ -1,0 +1,118 @@
+---
+description: Guidelines for implementing strongly-typed configuration management
+globs: **/*.cs
+---
+
+# Configuration Component Guidelines
+
+Strongly-typed configuration ensures type safety and validation for application settings.
+
+## Configuration Classes
+
+```csharp
+public class DatabaseConfiguration
+{
+    public const string SectionName = "Database";
+
+    [Required]
+    public string ConnectionString { get; set; } = string.Empty;
+
+    [Range(1, 300)]
+    public int CommandTimeout { get; set; } = 30;
+
+    [Range(1, 1000)]
+    public int MaxPoolSize { get; set; } = 100;
+
+    [Range(1, 100)]
+    public int MinPoolSize { get; set; } = 5;
+
+    public bool EnableDetailedErrors { get; set; } = false;
+    public bool EnableSensitiveDataLogging { get; set; } = false;
+}
+
+public class CacheConfiguration
+{
+    public const string SectionName = "Cache";
+
+    [Required]
+    public string ConnectionString { get; set; } = string.Empty;
+
+    [Range(1, 3600)]
+    public int DefaultTtlMinutes { get; set; } = 15;
+
+    [Range(1, 10)]
+    public int RetryAttempts { get; set; } = 3;
+
+    public bool Enabled { get; set; } = true;
+}
+
+public class AuthenticationConfiguration
+{
+    public const string SectionName = "Authentication";
+
+    [Required]
+    public string Authority { get; set; } = string.Empty;
+
+    [Required]
+    public string Audience { get; set; } = string.Empty;
+
+    public bool RequireHttpsMetadata { get; set; } = true;
+    public bool SaveToken { get; set; } = false;
+
+    [Range(1, 60)]
+    public int ClockSkewMinutes { get; set; } = 5;
+}
+```
+
+## Configuration Setup
+
+```csharp
+public static class ConfigurationExtensions
+{
+    public static IServiceCollection AddApplicationConfiguration(
+        this IServiceCollection services, 
+        IConfiguration configuration)
+    {
+        // Validate and bind configuration sections
+        services.Configure<DatabaseConfiguration>(
+            configuration.GetSection(DatabaseConfiguration.SectionName));
+
+        services.Configure<CacheConfiguration>(
+            configuration.GetSection(CacheConfiguration.SectionName));
+
+        services.Configure<AuthenticationConfiguration>(
+            configuration.GetSection(AuthenticationConfiguration.SectionName));
+
+        // Validate configurations at startup
+        services.AddSingleton<IValidateOptions<DatabaseConfiguration>, DatabaseConfigurationValidator>();
+        services.AddSingleton<IValidateOptions<CacheConfiguration>, CacheConfigurationValidator>();
+
+        return services;
+    }
+}
+```
+
+## Configuration Validation
+
+```csharp
+public class DatabaseConfigurationValidator : IValidateOptions<DatabaseConfiguration>
+{
+    public ValidateOptionsResult Validate(string name, DatabaseConfiguration options)
+    {
+        var failures = new List<string>();
+
+        if (string.IsNullOrEmpty(options.ConnectionString))
+            failures.Add("Connection string is required");
+
+        if (options.CommandTimeout <= 0)
+            failures.Add("Command timeout must be greater than 0");
+
+        if (options.MaxPoolSize <= options.MinPoolSize)
+            failures.Add("Max pool size must be greater than min pool size");
+
+        return failures.Any() 
+            ? ValidateOptionsResult.Fail(failures)
+            : ValidateOptionsResult.Success;
+    }
+}
+```

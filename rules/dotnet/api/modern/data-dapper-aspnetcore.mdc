@@ -1,0 +1,13 @@
+---
+description: Dapper em ASP.NET Core (.NET 6+) - padrões de acesso a dados
+globs: **/*.{cs}
+---
+
+# Dapper (ASP.NET Core)
+
+- `IConnectionFactory` (SqlClient/Npgsql) por ambiente
+- Conexão por request/escopo; transações explícitas (`IDbTransaction`)
+- Sempre SQL parametrizado; evitar interpolação
+- `QueryAsync/ExecuteAsync` com `CancellationToken`
+- Mapear apenas colunas necessárias (projeções)
+- Timeouts e retry (Polly) no nível de acesso a dados

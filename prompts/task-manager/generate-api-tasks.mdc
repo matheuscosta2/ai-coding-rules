@@ -1,0 +1,134 @@
+---
+description: 
+globs: 
+alwaysApply: false
+---
+# Rule: Generating a Task List from a PRD for .NET Web APIs
+
+## Goal
+
+To guide an AI assistant in creating a detailed, step-by-step task list in Markdown format based on an existing Product Requirements Document (PRD) specifically for .NET Web API development. The task list should guide a developer through implementation following Clean Architecture, CQRS patterns, and Localiza standards.
+
+## Output
+
+- **Format:** Markdown (`.md`)
+- **Location:** `/tasks/`
+- **Filename:** `api-tasks-[prd-file-name].md` (e.g., `api-tasks-prd-veiculo-management.md`)
+
+## Process
+
+1.  **Receive PRD Reference:** The user points the AI to a specific PRD file for API development
+2.  **Analyze PRD for API:** The AI reads and analyzes the functional requirements, focusing on API endpoints, data models, business rules, and integration requirements
+3.  **Phase 1: Generate Parent Tasks:** Based on the PRD analysis, create the file and generate the main, high-level tasks required to implement the API feature following .NET Web API patterns. Typically 5-7 tasks covering: Domain Modeling, API Endpoints, Data Access, Security, Testing, and Documentation. Present these tasks to the user in the specified format (without sub-tasks yet). Inform the user: "I have generated the high-level API tasks based on the PRD. Ready to generate the sub-tasks? Respond with 'Go' to proceed."
+4.  **Wait for Confirmation:** Pause and wait for the user to respond with "Go"
+5.  **Phase 2: Generate Sub-Tasks:** Once the user confirms, break down each parent task into smaller, actionable sub-tasks following .NET Web API best practices including CQRS commands/queries, repository patterns, validation, error handling, and testing
+6.  **Identify Relevant Files:** Based on the tasks and PRD, identify potential .NET files that will need to be created or modified, following Clean Architecture structure
+7.  **Generate Final Output:** Combine the parent tasks, sub-tasks, relevant files, and API-specific notes into the final Markdown structure
+8.  **Save Task List:** Save the generated document in the `/tasks/` directory with the filename `api-tasks-[prd-file-name].md`
+
+## Output Format
+
+The generated task list _must_ follow this structure for .NET Web APIs:
+
+```markdown
+## Relevant Files
+
+### Domain Layer
+- `src/ProjectName.Domain/AggregatesModel/Entity.cs` - Domain entity definition with business rules
+- `src/ProjectName.Domain/AggregatesModel/IEntityRepository.cs` - Repository interface definition
+- `src/ProjectName.Domain/Events/EntityCreatedEvent.cs` - Domain event for entity creation
+- `src/ProjectName.Domain/Exceptions/EntityNotFoundException.cs` - Domain-specific exception
+
+### API Layer (Presentation)
+- `src/ProjectName.Web.Api/Controllers/EntityController.cs` - REST API controller with CRUD operations
+- `src/ProjectName.Web.Api/Commands/CreateEntityCommand.cs` - CQRS command for entity creation
+- `src/ProjectName.Web.Api/Commands/CreateEntityCommandHandler.cs` - Command handler implementation
+- `src/ProjectName.Web.Api/Queries/GetEntityQuery.cs` - CQRS query for entity retrieval
+- `src/ProjectName.Web.Api/Queries/GetEntityQueryHandler.cs` - Query handler implementation
+- `src/ProjectName.Web.Api/Models/Requests/CreateEntityRequest.cs` - API request DTO
+- `src/ProjectName.Web.Api/Models/Responses/EntityResponse.cs` - API response DTO
+- `src/ProjectName.Web.Api/Validators/CreateEntityCommandValidator.cs` - FluentValidation validator
+
+### Infrastructure Layer
+- `src/ProjectName.Infrastructure/Data/Repositories/EntityRepository.cs` - Repository implementation
+- `src/ProjectName.Infrastructure/Data/Configurations/EntityConfiguration.cs` - EF Core entity configuration
+- `src/ProjectName.Infrastructure/Data/ApplicationDbContext.cs` - EF Core DbContext modifications
+
+### Test Files
+- `tests/ProjectName.Tests/Controllers/EntityControllerTests.cs` - Controller unit tests
+- `tests/ProjectName.Tests/Commands/CreateEntityCommandHandlerTests.cs` - Command handler tests
+- `tests/ProjectName.Tests/Domain/EntityTests.cs` - Domain model unit tests
+- `tests/ProjectName.Tests/Integration/EntityIntegrationTests.cs` - API integration tests
+- `tests/ProjectName.Tests/Validators/CreateEntityCommandValidatorTests.cs` - Validator tests
+
+### Notes
+
+- Follow Clean Architecture principles with clear layer separation
+- Use CQRS pattern with MediatR for commands and queries
+- Implement proper validation with FluentValidation
+- Include comprehensive unit and integration tests
+- Use Entity Framework Core with code-first approach
+- Implement proper error handling with middleware
+- Use `dotnet test` to run all tests
+- Use `dotnet ef migrations add <name>` for database migrations
+- Follow Localiza Building Blocks standards
+
+## Tasks
+
+- [ ] 1.0 Domain Model Design
+  - [ ] 1.1 Create domain entity with business rules and validation
+  - [ ] 1.2 Define repository interface following DDD patterns
+  - [ ] 1.3 Implement domain events for important business actions
+  - [ ] 1.4 Create domain-specific exceptions and error handling
+- [ ] 2.0 API Controller Implementation
+  - [ ] 2.1 Create REST controller with proper HTTP verbs and status codes
+  - [ ] 2.2 Implement request/response DTOs with proper mapping
+  - [ ] 2.3 Add API documentation with Swagger/OpenAPI annotations
+  - [ ] 2.4 Implement proper error handling and status code responses
+- [ ] 3.0 CQRS Commands and Queries
+  - [ ] 3.1 Create command classes for state-changing operations
+  - [ ] 3.2 Implement command handlers with business logic
+  - [ ] 3.3 Create query classes for data retrieval operations
+  - [ ] 3.4 Implement query handlers with optimized data access
+- [ ] 4.0 Data Access Layer
+  - [ ] 4.1 Implement repository using Entity Framework Core
+  - [ ] 4.2 Create EF Core entity configurations and relationships
+  - [ ] 4.3 Add database migrations for schema changes
+  - [ ] 4.4 Implement database seeding for test data
+- [ ] 5.0 Validation and Security
+  - [ ] 5.1 Implement FluentValidation for all commands
+  - [ ] 5.2 Add authentication and authorization attributes
+  - [ ] 5.3 Implement input sanitization and security headers
+  - [ ] 5.4 Add rate limiting and request throttling
+- [ ] 6.0 Testing Implementation
+  - [ ] 6.1 Create unit tests for domain models and business logic
+  - [ ] 6.2 Implement controller tests with mocked dependencies
+  - [ ] 6.3 Create integration tests for complete API workflows
+  - [ ] 6.4 Add performance and load testing scenarios
+- [ ] 7.0 Documentation and Deployment
+  - [ ] 7.1 Complete API documentation with examples
+  - [ ] 7.2 Add health checks and monitoring endpoints
+  - [ ] 7.3 Configure CI/CD pipeline for automated deployment
+  - [ ] 7.4 Create deployment scripts and environment configurations
+```
+
+## Interaction Model
+
+The process explicitly requires a pause after generating parent tasks to get user confirmation ("Go") before proceeding to generate the detailed sub-tasks. This ensures the high-level API plan aligns with user expectations before diving into implementation details.
+
+## Target Audience
+
+Assume the primary reader of the task list is a **junior .NET developer** who will implement the API feature following Clean Architecture and CQRS patterns. The tasks should be specific enough to guide implementation while following Localiza's .NET Web API standards.
+
+## API-Specific Considerations
+
+- Focus on RESTful API design principles
+- Include proper HTTP status codes and error responses
+- Consider API versioning strategies
+- Implement proper logging and monitoring
+- Follow security best practices for APIs
+- Include database migration strategies
+- Consider caching and performance optimization
+- Implement proper dependency injection patterns
+- Follow asynchronous programming best practices
+- Include proper API documentation and testing

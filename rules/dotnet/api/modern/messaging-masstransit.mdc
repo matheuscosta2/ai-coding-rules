@@ -1,0 +1,12 @@
+---
+description: Mensageria com MassTransit 8.x (Modern)
+globs: **/*.{cs,csproj}
+---
+
+# MassTransit 8.x (ASP.NET Core)
+
+- Usar apenas versão 8.x (licenciamento)
+- RabbitMQ/Kafka via riders
+- CorrelationId: propagar `X-Correlation-ID` e `traceparent`
+- Retry/backoff, DLQ/poison, idempotência
+- Contratos em assembly compartilhado (Common)

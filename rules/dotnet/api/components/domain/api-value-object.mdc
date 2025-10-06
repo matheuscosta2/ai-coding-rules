@@ -1,0 +1,180 @@
+---
+description: Guidelines for implementing Value Objects following DDD principles
+globs: **/*.cs
+---
+
+# Value Object Component Guidelines
+
+Value Objects encapsulate complex data types with validation and behavior, ensuring immutability and value semantics.
+
+## Simple Value Object
+
+```csharp
+public record Placa
+{
+    private static readonly Regex PlacaBrasileiraRegex = new(@"^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$");
+
+    public string Valor { get; }
+
+    public Placa(string valor)
+    {
+        if (string.IsNullOrWhiteSpace(valor))
+            throw new DomainException("Placa é obrigatória");
+
+        valor = valor.ToUpperInvariant().Replace("-", "").Replace(" ", "");
+
+        if (!PlacaBrasileiraRegex.IsMatch(valor))
+            throw new DomainException($"Formato de placa inválido: {valor}");
+
+        Valor = valor;
+    }
+
+    public bool IsMercosul() => Regex.IsMatch(Valor, @"^[A-Z]{3}[0-9][A-Z][0-9]{2}$");
+
+    public string FormatarComTraco() => $"{Valor[..3]}-{Valor[3..]}";
+
+    public static implicit operator string(Placa placa) => placa.Valor;
+    public static implicit operator Placa(string valor) => new(valor);
+}
+```
+
+## Complex Value Object
+
+```csharp
+public record Endereco
+{
+    public string Logradouro { get; }
+    public string Numero { get; }
+    public string? Complemento { get; }
+    public string Bairro { get; }
+    public string Cidade { get; }
+    public string Estado { get; }
+    public Cep Cep { get; }
+
+    public Endereco(string logradouro, string numero, string bairro, string cidade, string estado, string cep, string? complemento = null)
+    {
+        Logradouro = ValidarLogradouro(logradouro);
+        Numero = ValidarNumero(numero);
+        Bairro = ValidarBairro(bairro);
+        Cidade = ValidarCidade(cidade);
+        Estado = ValidarEstado(estado);
+        Cep = new Cep(cep);
+        Complemento = complemento?.Trim();
+    }
+
+    public string EnderecoCompleto => 
+        $"{Logradouro}, {Numero}{(string.IsNullOrEmpty(Complemento) ? "" : $", {Complemento}")}, {Bairro}, {Cidade} - {Estado}, CEP: {Cep.Formatado}";
+
+    private static string ValidarLogradouro(string logradouro)
+    {
+        if (string.IsNullOrWhiteSpace(logradouro))
+            throw new DomainException("Logradouro é obrigatório");
+        
+        if (logradouro.Length > 200)
+            throw new DomainException("Logradouro deve ter no máximo 200 caracteres");
+        
+        return logradouro.Trim();
+    }
+
+    private static string ValidarNumero(string numero)
+    {
+        if (string.IsNullOrWhiteSpace(numero))
+            throw new DomainException("Número é obrigatório");
+        
+        return numero.Trim();
+    }
+
+    // Other validation methods...
+}
+
+public record Cep
+{
+    private static readonly Regex CepRegex = new(@"^[0-9]{8}$");
+
+    public string Valor { get; }
+    public string Formatado => $"{Valor[..5]}-{Valor[5..]}";
+
+    public Cep(string valor)
+    {
+        if (string.IsNullOrWhiteSpace(valor))
+            throw new DomainException("CEP é obrigatório");
+
+        valor = valor.Replace("-", "").Replace(".", "").Replace(" ", "");
+
+        if (!CepRegex.IsMatch(valor))
+            throw new DomainException($"Formato de CEP inválido: {valor}");
+
+        Valor = valor;
+    }
+
+    public static implicit operator string(Cep cep) => cep.Valor;
+    public static implicit operator Cep(string valor) => new(valor);
+}
+```
+
+## Money Value Object
+
+```csharp
+public record Money
+{
+    public decimal Valor { get; }
+    public string Moeda { get; }
+
+    public Money(decimal valor, string moeda = "BRL")
+    {
+        if (valor < 0)
+            throw new DomainException("Valor monetário não pode ser negativo");
+
+        if (string.IsNullOrWhiteSpace(moeda))
+            throw new DomainException("Moeda é obrigatória");
+
+        Valor = Math.Round(valor, 2);
+        Moeda = moeda.ToUpperInvariant();
+    }
+
+    public Money Adicionar(Money outro)
+    {
+        ValidarMesmaModea(outro);
+        return new Money(Valor + outro.Valor, Moeda);
+    }
+
+    public Money Subtrair(Money outro)
+    {
+        ValidarMesmaModea(outro);
+        return new Money(Valor - outro.Valor, Moeda);
+    }
+
+    public Money Multiplicar(decimal fator)
+    {
+        return new Money(Valor * fator, Moeda);
+    }
+
+    public Money Dividir(decimal divisor)
+    {
+        if (divisor == 0)
+            throw new DomainException("Não é possível dividir por zero");
+
+        return new Money(Valor / divisor, Moeda);
+    }
+
+    public string Formatado => Moeda switch
+    {
+        "BRL" => Valor.ToString("C", new CultureInfo("pt-BR")),
+        "USD" => Valor.ToString("C", new CultureInfo("en-US")),
+        _ => $"{Valor:F2} {Moeda}"
+    };
+
+    private void ValidarMesmaModea(Money outro)
+    {
+        if (Moeda != outro.Moeda)
+            throw new DomainException($"Não é possível operar com moedas diferentes: {Moeda} e {outro.Moeda}");
+    }
+
+    public static Money operator +(Money left, Money right) => left.Adicionar(right);
+    public static Money operator -(Money left, Money right) => left.Subtrair(right);
+    public static Money operator *(Money money, decimal factor) => money.Multiplicar(factor);
+    public static Money operator /(Money money, decimal divisor) => money.Dividir(divisor);
+
+    public static implicit operator decimal(Money money) => money.Valor;
+}
+```

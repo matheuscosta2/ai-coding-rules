@@ -1,0 +1,151 @@
+---
+description: Guidelines for implementing custom middleware for cross-cutting concerns
+globs: **/*.cs
+---
+
+# Middleware Component Guidelines
+
+Custom middleware handles cross-cutting concerns like exception handling, logging, security, and performance monitoring.
+
+## Exception Handling Middleware
+
+```csharp
+public class ExceptionHandlingMiddleware
+{
+    private readonly RequestDelegate _next;
+    private readonly ILogger<ExceptionHandlingMiddleware> _logger;
+
+    public ExceptionHandlingMiddleware(RequestDelegate next, ILogger<ExceptionHandlingMiddleware> logger)
+    {
+        _next = next;
+        _logger = logger;
+    }
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        try
+        {
+            await _next(context);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Erro não tratado na requisição");
+            await HandleExceptionAsync(context, ex);
+        }
+    }
+
+    private static async Task HandleExceptionAsync(HttpContext context, Exception exception)
+    {
+        var response = context.Response;
+        response.ContentType = "application/json";
+
+        var problemDetails = exception switch
+        {
+            ValidationException validationEx => new ValidationProblemDetails(validationEx.Errors)
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "Erro de validação"
+            },
+            DomainException domainEx => new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "Erro de domínio",
+                Detail = domainEx.Message
+            },
+            NotFoundException notFoundEx => new ProblemDetails
+            {
+                Status = StatusCodes.Status404NotFound,
+                Title = "Recurso não encontrado",
+                Detail = notFoundEx.Message
+            },
+            _ => new ProblemDetails
+            {
+                Status = StatusCodes.Status500InternalServerError,
+                Title = "Erro interno do servidor",
+                Detail = "Ocorreu um erro inesperado"
+            }
+        };
+
+        response.StatusCode = problemDetails.Status.Value;
+        await response.WriteAsync(JsonSerializer.Serialize(problemDetails));
+    }
+}
+```
+
+## Rate Limiting Middleware
+
+```csharp
+public class RateLimitingMiddleware
+{
+    private readonly RequestDelegate _next;
+    private readonly IDistributedCache _cache;
+    private readonly RateLimitOptions _options;
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        var clientId = GetClientIdentifier(context);
+        var key = $"rate_limit:{clientId}";
+
+        var currentRequests = await GetCurrentRequestCount(key);
+        
+        if (currentRequests >= _options.MaxRequests)
+        {
+            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            context.Response.Headers.Add("Retry-After", _options.WindowDuration.TotalSeconds.ToString());
+            await context.Response.WriteAsync("Rate limit exceeded");
+            return;
+        }
+
+        await IncrementRequestCount(key);
+        await _next(context);
+    }
+}
+```
+
+## Security Headers Middleware
+
+```csharp
+public class SecurityHeadersMiddleware
+{
+    private readonly RequestDelegate _next;
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        context.Response.Headers.Add("X-Content-Type-Options", "nosniff");
+        context.Response.Headers.Add("X-Frame-Options", "DENY");
+        context.Response.Headers.Add("X-XSS-Protection", "1; mode=block");
+        context.Response.Headers.Add("Referrer-Policy", "strict-origin-when-cross-origin");
+        
+        await _next(context);
+    }
+}
+```
+
+## Request Logging Middleware
+
+```csharp
+public class RequestLoggingMiddleware
+{
+    private readonly RequestDelegate _next;
+    private readonly ILogger<RequestLoggingMiddleware> _logger;
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        var correlationId = Guid.NewGuid().ToString();
+        context.Items["CorrelationId"] = correlationId;
+
+        _logger.LogInformation("Iniciando requisição {Method} {Path} - {CorrelationId}",
+            context.Request.Method, context.Request.Path, correlationId);
+
+        var stopwatch = Stopwatch.StartNew();
+        
+        await _next(context);
+        
+        stopwatch.Stop();
+
+        _logger.LogInformation("Requisição finalizada {Method} {Path} - {StatusCode} em {Duration}ms - {CorrelationId}",
+            context.Request.Method, context.Request.Path, context.Response.StatusCode, 
+            stopwatch.ElapsedMilliseconds, correlationId);
+    }
+}
+```

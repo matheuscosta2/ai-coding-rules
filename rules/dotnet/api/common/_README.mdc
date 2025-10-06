@@ -1,0 +1,20 @@
+---
+description: Estrutura de organização das regras de API por Common/Modern/Legacy
+globs: "**/*"
+---
+
+# API Rules - Estrutura Common / Modern / Legacy
+
+Este diretório organiza as regras de API em três eixos:
+
+- Common: conteúdo aplicável a projetos .NET Framework (Web API 2) e .NET 6+.
+- Modern (.NET 6+): conteúdos específicos de ASP.NET Core, MediatR, MassTransit 8.x, etc.
+- Legacy (.NET Framework Web API 2): conteúdos específicos de OWIN, Web API 2 e SDKs nativos de mensageria.
+
+Decisões padronizadas:
+- Dados: Dapper/SqlClient como padrão em ambos (EF tratado apenas como alternativa no Modern).
+- MediatR: apenas no Modern (.NET 6+).
+- Mensageria: Modern com MassTransit 8.x; Legacy sem MassTransit (RabbitMQ.Client/Confluent.Kafka).
+- Observabilidade: Datadog (logs/traces/métricas) em ambos, com correlação consistente (X-Correlation-ID e W3C traceparent).
+
+Arquivos Common permanecem como fonte principal de padrões; os diretórios Modern e Legacy trazem instruções específicas de cada stack.

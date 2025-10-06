@@ -1,0 +1,152 @@
+---
+description: Estrutura de organização das regras .NET por categoria - API, SDK e componentes gerais
+globs: ["**/*.cs", "**/*.csproj", "**/*.json", "**/*.yml", "**/*.yaml", "**/Dockerfile"]
+---
+
+# Regras .NET - Estrutura de Organização
+
+Este diretório contém regras específicas para desenvolvimento .NET organizadas por categoria e tipo de projeto.
+
+## 📁 Estrutura das Regras
+
+### 🌐 **API** - Desenvolvimento de APIs
+Regras específicas para APIs .NET (ASP.NET Core, Web API):
+- `dotnet-api-project.md` - Estrutura e configuração de projetos API
+- `dotnet-api-style-guide.md` - Padrões de código específicos para APIs
+- `dotnet-api-security.md` - Práticas de segurança para APIs
+- `dotnet-api-testing.md` - Estratégias de teste para APIs
+- `dotnet-api-performance.md` - Otimizações de performance
+- `dotnet-nuget-packages.md` - Gestão de pacotes NuGet
+
+#### **Components** - Componentes Arquiteturais
+Subpasta com componentes organizados por camadas:
+
+##### **Application** - Camada de Aplicação
+- `api-command.md` - Implementação de comandos (CQRS)
+- `api-query.md` - Implementação de queries (CQRS)
+- `api-validator.md` - Validações de negócio
+
+##### **Domain** - Camada de Domínio
+- `api-entity.md` - Entidades de domínio
+- `api-value-object.md` - Objetos de valor
+
+##### **Infrastructure** - Camada de Infraestrutura
+- `api-configuration.md` - Configurações da aplicação
+- `api-middleware.md` - Middlewares customizados
+- `api-repository.md` - Padrão Repository
+
+##### **Presentation** - Camada de Apresentação
+- `api-controller.md` - Controllers e endpoints
+- `api-dto.md` - Data Transfer Objects
+
+##### **Testing** - Testes
+- `api-unit-test.md` - Testes unitários para APIs
+
+#### **Modern** vs **Legacy**
+- **Modern/**: ASP.NET Core (.NET 6+), MassTransit, Datadog
+- **Legacy/**: ASP.NET Web API 2, Framework antigo
+
+### 📚 **SDK** - Bibliotecas e SDKs
+Regras para desenvolvimento de bibliotecas reutilizáveis:
+- `project.md` - Estrutura e configuração de projetos SDK
+- `style-guide.md` - Padrões de código para bibliotecas
+- `testing.md` - Estratégias de teste para SDKs
+- `interfaces.md` - Design de interfaces e contratos
+- `observability.md` - Observabilidade em bibliotecas
+- `packaging.md` - Empacotamento e distribuição
+- `validation.md` - Validações em SDKs
+
+## 🎯 **Uso das Regras**
+
+### Para Projeto API Novo
+```csharp
+// Carregue as regras fundamentais
+@dotnet-api-project
+@dotnet-api-style-guide
+@dotnet-api-security
+
+// Adicione componentes conforme arquitetura
+@api-controller    // Para endpoints
+@api-entity       // Para entidades
+@api-repository   // Para acesso a dados
+```
+
+### Para Biblioteca/SDK Novo
+```csharp
+// Regras específicas para SDKs
+@project          // Estrutura do projeto
+@style-guide      // Padrões de código
+@interfaces       // Design de APIs
+@testing          // Testes para bibliotecas
+```
+
+### Para Projeto Existente
+```csharp
+// Melhore incrementalmente
+@dotnet-api-security     // Reforce segurança
+@dotnet-api-performance  // Otimize performance
+@api-unit-test          // Adicione testes
+```
+
+## 🔄 **Aplicabilidade Matrix**
+
+| Regra | Web API | Microserviço | SDK/Lib | Worker Service | Console App |
+|-------|---------|-------------|---------|----------------|-------------|
+| **API/*** | ✅ | ✅ | ❌ | ❌ | ❌ |
+| **SDK/*** | ❌ | 📝 | ✅ | 📝 | 📝 |
+| **Components/Application*** | ✅ | ✅ | ❌ | ✅ | ✅ |
+| **Components/Domain*** | ✅ | ✅ | 📝 | ✅ | 📝 |
+| **Components/Infrastructure*** | ✅ | ✅ | 📝 | ✅ | 📝 |
+
+**Legenda:**
+- ✅ Sempre aplicável
+- 📝 Conforme necessário  
+- ❌ Não aplicável
+
+## 📋 **Checklist de Qualidade .NET**
+
+Antes de finalizar qualquer projeto .NET, verifique:
+
+### Para APIs
+- [ ] **Estrutura**: Segue `@dotnet-api-project`
+- [ ] **Código**: Adere ao `@dotnet-api-style-guide`
+- [ ] **Segurança**: Implementa `@dotnet-api-security`
+- [ ] **Testes**: Possui `@api-unit-test`
+- [ ] **Performance**: Otimizada conforme `@dotnet-api-performance`
+- [ ] **Pacotes**: Gerenciados conforme `@dotnet-nuget-packages`
+
+### Para SDKs/Bibliotecas
+- [ ] **Projeto**: Configurado conforme `@project`
+- [ ] **Interfaces**: Bem definidas conforme `@interfaces`
+- [ ] **Testes**: Abrangentes conforme `@testing`
+- [ ] **Observabilidade**: Implementada conforme `@observability`
+- [ ] **Empacotamento**: Pronto conforme `@packaging`
+- [ ] **Documentação**: README e XML docs atualizados
+
+## 🏗️ **Padrões Arquiteturais Suportados**
+
+### Clean Architecture
+```
+Application → @api-command, @api-query, @api-validator
+Domain → @api-entity, @api-value-object
+Infrastructure → @api-repository, @api-configuration
+Presentation → @api-controller, @api-dto
+```
+
+### CQRS + Event Sourcing
+```
+Commands → @api-command
+Queries → @api-query
+Events → @api-entity (Domain Events)
+Handlers → @api-validator
+```
+
+### Microserviços
+```
+API Gateway → @api-controller, @api-middleware
+Services → @dotnet-api-project
+Communication → Usar regras Modern (MassTransit)
+Observability → @observability
+```
+
+Esta estrutura garante desenvolvimento .NET consistente, escalável e alinhado com as melhores práticas da indústria.

@@ -1,0 +1,370 @@
+---
+description: Guidelines for implementing API Controllers following REST conventions and Clean Architecture principles
+globs: **/*.cs
+---
+
+# ApiController Component Guidelines
+
+The `ApiController` component implements REST API endpoints with proper HTTP semantics, error handling, and Clean Architecture principles.
+
+## Usage
+
+```csharp
+[ApiController]
+[Route("api/[controller]")]
+[Authorize]
+[Produces("application/json")]
+[Consumes("application/json")]
+public class VeiculoController : ControllerBase
+{
+    private readonly IMediator _mediator;
+    private readonly ILogger<VeiculoController> _logger;
+
+    public VeiculoController(IMediator mediator, ILogger<VeiculoController> logger)
+    {
+        _mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>
+    /// Cria um novo veículo
+    /// </summary>
+    /// <param name="command">Dados do veículo a ser criado</param>
+    /// <param name="cancellationToken">Token de cancelamento</param>
+    /// <returns>Veículo criado</returns>
+    [HttpPost]
+    [ProducesResponseType(typeof(VeiculoResponse), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<VeiculoResponse>> CriarVeiculo(
+        [FromBody] CriarVeiculoCommand command,
+        CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("Criando veículo com placa {Placa}", command.Placa);
+        
+        var resultado = await _mediator.Send(command, cancellationToken);
+        
+        return CreatedAtAction(
+            nameof(ObterVeiculo),
+            new { id = resultado.Id },
+            resultado);
+    }
+
+    /// <summary>
+    /// Obtém um veículo por ID
+    /// </summary>
+    [HttpGet("{id:guid}")]
+    [ProducesResponseType(typeof(VeiculoResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<VeiculoResponse>> ObterVeiculo(
+        [FromRoute] Guid id,
+        CancellationToken cancellationToken)
+    {
+        var query = new ObterVeiculoPorIdQuery(id);
+        var veiculo = await _mediator.Send(query, cancellationToken);
+        
+        return veiculo == null ? NotFound() : Ok(veiculo);
+    }
+
+    /// <summary>
+    /// Lista veículos com filtros e paginação
+    /// </summary>
+    [HttpGet]
+    [ProducesResponseType(typeof(PaginatedResult<VeiculoResponse>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<PaginatedResult<VeiculoResponse>>> ListarVeiculos(
+        [FromQuery] ListarVeiculosQuery query,
+        CancellationToken cancellationToken)
+    {
+        var resultado = await _mediator.Send(query, cancellationToken);
+        return Ok(resultado);
+    }
+
+    /// <summary>
+    /// Atualiza um veículo
+    /// </summary>
+    [HttpPut("{id:guid}")]
+    [ProducesResponseType(typeof(VeiculoResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<VeiculoResponse>> AtualizarVeiculo(
+        [FromRoute] Guid id,
+        [FromBody] AtualizarVeiculoCommand command,
+        CancellationToken cancellationToken)
+    {
+        if (id != command.Id)
+        {
+            return BadRequest("ID da rota não confere com ID do comando");
+        }
+
+        var resultado = await _mediator.Send(command, cancellationToken);
+        return Ok(resultado);
+    }
+
+    /// <summary>
+    /// Remove um veículo
+    /// </summary>
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RemoverVeiculo(
+        [FromRoute] Guid id,
+        CancellationToken cancellationToken)
+    {
+        var command = new RemoverVeiculoCommand(id);
+        await _mediator.Send(command, cancellationToken);
+        
+        return NoContent();
+    }
+}
+```
+
+## Core Attributes
+
+| Attribute | Purpose | Required |
+|-----------|---------|----------|
+| `[ApiController]` | Enables API-specific behaviors (automatic model validation, binding source inference) | Yes |
+| `[Route("api/[controller]")]` | Defines the base route for all actions | Yes |
+| `[Authorize]` | Requires authentication for all actions | Recommended |
+| `[Produces("application/json")]` | Specifies response content type | Recommended |
+| `[Consumes("application/json")]` | Specifies accepted request content type | Recommended |
+
+## HTTP Method Mapping
+
+| HTTP Method | Purpose | Action Example | Return Type |
+|-------------|---------|----------------|-------------|
+| GET | Retrieve resources | `ObterVeiculo`, `ListarVeiculos` | `ActionResult<T>` |
+| POST | Create new resources | `CriarVeiculo` | `ActionResult<T>` with `CreatedAtAction` |
+| PUT | Update entire resource | `AtualizarVeiculo` | `ActionResult<T>` |
+| PATCH | Partial resource update | `AtualizarVeiculoParcial` | `ActionResult<T>` |
+| DELETE | Remove resources | `RemoverVeiculo` | `IActionResult` with `NoContent` |
+
+## Response Status Codes
+
+### Success Responses
+- **200 OK**: Successful GET, PUT, PATCH operations
+- **201 Created**: Successful POST operations
+- **204 No Content**: Successful DELETE operations
+
+### Error Responses
+- **400 Bad Request**: Validation errors, malformed requests
+- **401 Unauthorized**: Authentication required
+- **403 Forbidden**: Insufficient permissions
+- **404 Not Found**: Resource not found
+- **409 Conflict**: Business rule violations
+- **422 Unprocessable Entity**: Semantic errors
+- **500 Internal Server Error**: Unexpected errors
+
+## Validation and Error Handling
+
+```csharp
+[HttpPost]
+public async Task<ActionResult<VeiculoResponse>> CriarVeiculo(
+    [FromBody] CriarVeiculoCommand command,
+    CancellationToken cancellationToken)
+{
+    try
+    {
+        var resultado = await _mediator.Send(command, cancellationToken);
+        return CreatedAtAction(nameof(ObterVeiculo), new { id = resultado.Id }, resultado);
+    }
+    catch (ValidationException ex)
+    {
+        return BadRequest(new ValidationProblemDetails(ex.Errors));
+    }
+    catch (NotFoundException ex)
+    {
+        return NotFound(new ProblemDetails 
+        { 
+            Title = "Recurso não encontrado",
+            Detail = ex.Message,
+            Status = StatusCodes.Status404NotFound
+        });
+    }
+    catch (BusinessException ex)
+    {
+        return Conflict(new ProblemDetails
+        {
+            Title = "Regra de negócio violada",
+            Detail = ex.Message,
+            Status = StatusCodes.Status409Conflict
+        });
+    }
+}
+```
+
+## Request/Response Binding
+
+### Route Parameters
+```csharp
+[HttpGet("{id:guid}")]
+public async Task<ActionResult<VeiculoResponse>> ObterVeiculo(
+    [FromRoute] Guid id,  // Bound from URL path
+    CancellationToken cancellationToken)
+```
+
+### Query Parameters
+```csharp
+[HttpGet]
+public async Task<ActionResult<PaginatedResult<VeiculoResponse>>> ListarVeiculos(
+    [FromQuery] ListarVeiculosQuery query,  // Bound from query string
+    CancellationToken cancellationToken)
+```
+
+### Request Body
+```csharp
+[HttpPost]
+public async Task<ActionResult<VeiculoResponse>> CriarVeiculo(
+    [FromBody] CriarVeiculoCommand command,  // Bound from request body JSON
+    CancellationToken cancellationToken)
+```
+
+### Header Values
+```csharp
+[HttpGet]
+public async Task<ActionResult<VeiculoResponse>> ObterVeiculo(
+    [FromRoute] Guid id,
+    [FromHeader(Name = "X-Correlation-ID")] string correlationId,
+    CancellationToken cancellationToken)
+```
+
+## Authentication and Authorization
+
+### Controller-Level Authorization
+```csharp
+[ApiController]
+[Authorize(Roles = "Admin,Manager")]
+public class VeiculoController : ControllerBase
+```
+
+### Action-Level Authorization
+```csharp
+[HttpDelete("{id:guid}")]
+[Authorize(Policy = "AdminOnly")]
+public async Task<IActionResult> RemoverVeiculo(Guid id)
+```
+
+### Resource-Based Authorization
+```csharp
+[HttpPut("{id:guid}")]
+[Authorize(Policy = "VeiculoOwner")]
+public async Task<ActionResult<VeiculoResponse>> AtualizarVeiculo(
+    Guid id, 
+    AtualizarVeiculoCommand command)
+```
+
+## API Documentation
+
+### XML Comments
+```csharp
+/// <summary>
+/// Cria um novo veículo no sistema
+/// </summary>
+/// <param name="command">Dados do veículo a ser criado</param>
+/// <param name="cancellationToken">Token para cancelamento da operação</param>
+/// <returns>Veículo criado com ID gerado</returns>
+/// <response code="201">Veículo criado com sucesso</response>
+/// <response code="400">Dados de entrada inválidos</response>
+/// <response code="409">Veículo com essa placa já existe</response>
+[HttpPost]
+[ProducesResponseType(typeof(VeiculoResponse), StatusCodes.Status201Created)]
+[ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+[ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+public async Task<ActionResult<VeiculoResponse>> CriarVeiculo(...)
+```
+
+### OpenAPI Attributes
+```csharp
+[HttpGet("{id:guid}")]
+[SwaggerOperation(
+    Summary = "Obtém veículo por ID",
+    Description = "Retorna os dados completos de um veículo específico",
+    OperationId = "GetVeiculo",
+    Tags = new[] { "Veículos" })]
+[SwaggerResponse(200, "Veículo encontrado", typeof(VeiculoResponse))]
+[SwaggerResponse(404, "Veículo não encontrado")]
+public async Task<ActionResult<VeiculoResponse>> ObterVeiculo(
+    [SwaggerParameter("ID único do veículo", Required = true)] Guid id)
+```
+
+## Performance Considerations
+
+### Async Operations
+```csharp
+// ✅ CORRECT: Always use async for I/O operations
+public async Task<ActionResult<VeiculoResponse>> ObterVeiculo(
+    Guid id, 
+    CancellationToken cancellationToken)
+{
+    var veiculo = await _mediator.Send(new ObterVeiculoQuery(id), cancellationToken);
+    return Ok(veiculo);
+}
+
+// ❌ INCORRECT: Blocking async operations
+public ActionResult<VeiculoResponse> ObterVeiculo(Guid id)
+{
+    var veiculo = _mediator.Send(new ObterVeiculoQuery(id)).Result;
+    return Ok(veiculo);
+}
+```
+
+### Response Caching
+```csharp
+[HttpGet("{id:guid}")]
+[ResponseCache(Duration = 300, VaryByQueryKeys = new[] { "id" })]
+public async Task<ActionResult<VeiculoResponse>> ObterVeiculo(Guid id)
+```
+
+### Compression
+```csharp
+[HttpGet]
+[Compress]
+public async Task<ActionResult<PaginatedResult<VeiculoResponse>>> ListarVeiculos(...)
+```
+
+## Best Practices
+
+1. **Use ActionResult<T>**: Provides better type safety and performance
+2. **Implement proper logging**: Log all operations with correlation IDs
+3. **Use cancellation tokens**: Support request cancellation
+4. **Follow REST conventions**: Use appropriate HTTP methods and status codes
+5. **Validate input**: Use model validation and FluentValidation
+6. **Handle errors gracefully**: Return appropriate error responses
+7. **Document APIs**: Use XML comments and OpenAPI attributes
+8. **Implement security**: Use authentication and authorization
+9. **Optimize performance**: Use async/await and caching
+10. **Test thoroughly**: Unit test controllers with proper mocking
+
+## Common Patterns
+
+### CRUD Controller Template
+```csharp
+[ApiController]
+[Route("api/[controller]")]
+[Authorize]
+public class EntityController : ControllerBase
+{
+    private readonly IMediator _mediator;
+
+    // GET api/entity
+    [HttpGet]
+    public async Task<ActionResult<PaginatedResult<EntityResponse>>> List([FromQuery] ListEntityQuery query)
+
+    // GET api/entity/{id}
+    [HttpGet("{id:guid}")]
+    public async Task<ActionResult<EntityResponse>> Get([FromRoute] Guid id)
+
+    // POST api/entity
+    [HttpPost]
+    public async Task<ActionResult<EntityResponse>> Create([FromBody] CreateEntityCommand command)
+
+    // PUT api/entity/{id}
+    [HttpPut("{id:guid}")]
+    public async Task<ActionResult<EntityResponse>> Update([FromRoute] Guid id, [FromBody] UpdateEntityCommand command)
+
+    // DELETE api/entity/{id}
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Delete([FromRoute] Guid id)
+}
+```
+
+This component ensures consistent, well-documented, and maintainable API controllers following REST conventions and Clean Architecture principles.

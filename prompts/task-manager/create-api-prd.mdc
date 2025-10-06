@@ -1,0 +1,248 @@
+
+---
+description:
+globs:
+alwaysApply: false
+---
+# Rule: Generating a Product Requirements Document (PRD) for .NET Web APIs
+
+## Goal
+
+To guide an AI assistant in creating a detailed Product Requirements Document (PRD) in Markdown format specifically for .NET Web API features, based on an initial user prompt. The PRD should be clear, actionable, and suitable for a .NET developer to understand and implement the API feature following Clean Architecture and CQRS patterns.
+
+## Process
+
+1.  **Receive Initial Prompt:** The user provides a brief description or request for a new API feature or functionality
+2.  **Ask API-Specific Clarifying Questions:** Before writing the PRD, the AI *must* ask clarifying questions to gather sufficient detail about the API requirements. Focus on endpoints, data models, business rules, security requirements, and integration needs. Make sure to provide options in letter/number lists so I can respond easily with my selections
+3.  **Generate API PRD:** Based on the initial prompt and the user's answers to the clarifying questions, generate a PRD using the API-specific structure outlined below
+4.  **Save PRD:** Save the generated document as `api-prd-[feature-name].md` inside the `/tasks` directory
+
+## Clarifying Questions for APIs (Examples)
+
+The AI should adapt its questions based on the prompt, but here are common areas to explore for API development:
+
+*   **Business Domain:** "What business domain does this API serve?" or "What is the main business problem this API solves?"
+*   **API Resources:** "What are the main resources (entities) this API will manage?" (e.g., Users, Orders, Products)
+*   **CRUD Operations:** "For each resource, which operations are needed?" (Create, Read, Update, Delete, List, Search)
+*   **Data Model:** "What are the key properties/fields for each resource?" and "Are there relationships between resources?"
+*   **Authentication:** "What type of authentication is required?" (JWT, API Key, OAuth, etc.)
+*   **Authorization:** "Are there different user roles or permissions?" (Admin, User, Guest, etc.)
+*   **Integration Requirements:** "Does this API need to integrate with external services or databases?"
+*   **Performance Requirements:** "Are there specific performance or scalability requirements?"
+*   **Data Validation:** "What are the validation rules for each field?"
+*   **Error Scenarios:** "What error conditions should the API handle?" (Not Found, Validation Errors, Unauthorized, etc.)
+*   **API Versioning:** "Is API versioning needed for this feature?"
+*   **Caching Requirements:** "Are there caching requirements for performance?"
+
+## API PRD Structure
+
+The generated PRD should include the following sections specifically tailored for API development:
+
+1.  **Introduction/Overview:** Briefly describe the API feature and the business problem it solves
+2.  **API Goals:** List the specific, measurable objectives for this API feature
+3.  **Business Requirements:** Detail the business rules and domain logic requirements
+4.  **API Specification:** Define the API endpoints, HTTP methods, request/response formats
+5.  **Data Model:** Describe entities, properties, relationships, and validation rules
+6.  **Authentication & Authorization:** Specify security requirements and access control
+7.  **Integration Requirements:** External services, databases, or third-party APIs needed
+8.  **Performance Requirements:** Response time, throughput, and scalability expectations
+9.  **Error Handling:** Expected error scenarios and response formats
+10. **Non-Goals (Out of Scope):** Clearly state what this API will *not* include
+11. **Technical Considerations:** Mention architectural patterns, frameworks, or constraints
+12. **Success Metrics:** How will the success of this API be measured?
+13. **Open Questions:** List any remaining questions or areas needing further clarification
+
+## Target Audience
+
+Assume the primary reader of the PRD is a **.NET developer** with knowledge of Clean Architecture, CQRS, Entity Framework, and ASP.NET Core. Requirements should be explicit and detailed enough for API implementation.
+
+## Output
+
+*   **Format:** Markdown (`.md`)
+*   **Location:** `/tasks/`
+*   **Filename:** `api-prd-[feature-name].md`
+
+## API PRD Template Example
+
+```markdown
+# API PRD: [Feature Name] API
+
+## Introduction/Overview
+Brief description of the API feature and the business problem it solves.
+
+## API Goals
+- Goal 1: Specific, measurable objective
+- Goal 2: Another specific objective
+- Goal 3: Performance or business metric goal
+
+## Business Requirements
+1. **Business Rule 1:** Detailed description of business logic
+2. **Business Rule 2:** Another business requirement
+3. **Data Integrity:** Rules about data consistency and validation
+
+## API Specification
+
+### Base URL
+`https://api.localiza.com/v1/[resource]`
+
+### Endpoints
+
+#### 1. Create [Resource]
+- **Method:** POST
+- **Path:** `/[resources]`
+- **Request Body:** JSON with [resource] data
+- **Response:** 201 Created with created [resource] data
+- **Authentication:** Required (JWT)
+
+#### 2. Get [Resource] by ID
+- **Method:** GET
+- **Path:** `/[resources]/{id}`
+- **Response:** 200 OK with [resource] data or 404 Not Found
+- **Authentication:** Required (JWT)
+
+#### 3. List [Resources]
+- **Method:** GET
+- **Path:** `/[resources]`
+- **Query Parameters:** page, size, filters
+- **Response:** 200 OK with paginated list
+- **Authentication:** Required (JWT)
+
+#### 4. Update [Resource]
+- **Method:** PUT
+- **Path:** `/[resources]/{id}`
+- **Request Body:** JSON with updated [resource] data
+- **Response:** 200 OK with updated data or 404 Not Found
+- **Authentication:** Required (JWT)
+
+#### 5. Delete [Resource]
+- **Method:** DELETE
+- **Path:** `/[resources]/{id}`
+- **Response:** 204 No Content or 404 Not Found
+- **Authentication:** Required (JWT)
+
+## Data Model
+
+### [Resource] Entity
+```json
+{
+  "id": "guid",
+  "property1": "string (required, max 100 chars)",
+  "property2": "number (required, min 0)",
+  "property3": "datetime (auto-generated)",
+  "property4": "boolean (default: false)"
+}
+```
+
+### Validation Rules
+- **property1:** Required, non-empty, maximum 100 characters
+- **property2:** Required, must be positive number
+- **property3:** Auto-generated timestamp, read-only
+- **property4:** Optional boolean, defaults to false
+
+### Relationships
+- **Relationship 1:** [Resource] belongs to [ParentEntity]
+- **Relationship 2:** [Resource] has many [ChildEntities]
+
+## Authentication & Authorization
+
+### Authentication
+- **Type:** JWT Bearer Token
+- **Token Validation:** Validate signature, expiration, and issuer
+- **Token Source:** Authorization header: `Bearer {token}`
+
+### Authorization
+- **Roles:** Admin, User, Guest
+- **Permissions:**
+  - Admin: Full CRUD access to all resources
+  - User: Read/Write access to own resources only
+  - Guest: Read-only access to public resources
+
+## Integration Requirements
+
+### External Services
+1. **Service 1:** Integration with [external service] for [purpose]
+2. **Service 2:** Connection to [third-party API] for [functionality]
+
+### Database
+- **Type:** SQL Server / PostgreSQL
+- **ORM:** Entity Framework Core
+- **Migrations:** Code-first approach with EF migrations
+
+### Caching
+- **Type:** Redis distributed cache
+- **TTL:** 15 minutes for read operations
+- **Invalidation:** Cache invalidation on write operations
+
+## Performance Requirements
+
+- **Response Time:** 95% of requests under 200ms
+- **Throughput:** Support 1000 requests per minute
+- **Concurrent Users:** Handle 100 concurrent users
+- **Database:** Optimize queries with proper indexing
+
+## Error Handling
+
+### Standard Error Response Format
+```json
+{
+  "type": "validation_error",
+  "title": "Validation Failed", 
+  "status": 400,
+  "detail": "One or more validation errors occurred",
+  "errors": {
+    "property1": ["Error message 1"],
+    "property2": ["Error message 2"]
+  }
+}
+```
+
+### Error Scenarios
+- **400 Bad Request:** Validation errors, malformed JSON
+- **401 Unauthorized:** Missing or invalid authentication
+- **403 Forbidden:** Insufficient permissions
+- **404 Not Found:** Resource not found
+- **409 Conflict:** Resource already exists or version conflict
+- **500 Internal Server Error:** Unexpected server errors
+
+## Non-Goals (Out of Scope)
+
+1. **Feature X:** Specific feature that won't be included
+2. **Integration Y:** External integration that's out of scope
+3. **Performance Z:** Specific performance requirement that's deferred
+
+## Technical Considerations
+
+### Architecture
+- **Pattern:** Clean Architecture with CQRS
+- **Framework:** ASP.NET Core 8.0
+- **ORM:** Entity Framework Core
+- **Validation:** FluentValidation
+- **Testing:** xUnit with integration tests
+
+### Dependencies
+- **Required Packages:** MediatR, AutoMapper, FluentValidation
+- **Localiza Building Blocks:** Logging, Security, HealthChecks
+- **Database:** Entity Framework with code-first migrations
+
+## Success Metrics
+
+1. **API Adoption:** 80% of target users adopt the new API within 3 months
+2. **Performance:** 95% of API calls respond within 200ms
+3. **Error Rate:** Less than 1% error rate in production
+4. **Developer Experience:** API documentation rated 4.5+ by developers
+
+## Open Questions
+
+1. **Question 1:** Specific technical question that needs clarification
+2. **Question 2:** Business rule that requires stakeholder input
+3. **Question 3:** Integration detail that needs architecture review
+```
+
+## Final Instructions
+
+1. Do NOT start implementing the API
+2. Make sure to ask the user API-specific clarifying questions
+3. Focus on technical details relevant to .NET Web API development
+4. Include specific examples for request/response formats
+5. Consider Clean Architecture and CQRS patterns in the requirements
+6. Take the user's answers to improve and finalize the API PRD
